@@ -11,11 +11,17 @@ const side = { ...issue, id: wikiIssueId(issue.id), title: encodeWikiAttachment(
 test("compact reference binds issue, group and opener; legacy list excludes it", () => {
   assert.ok(isAuxIssue(side.id));
   assert.deepEqual(readWikiAttachment(issue, side), imp.document);
-  for (const wrong of [{ ...side, by: "mallory" }, { ...side, gid: "other" }, { ...side, id: "other" }, { ...side, title: "not a wiki" }, { ...side, title: "rhogov-fedwiki-v1:{bad" }, { ...side, title: 'rhogov-fedwiki-v1:{"contentHash":1}' }, { ...side, title: side.title.replace("https:", "http:") }, { ...side, title: side.title + " " }]) assert.equal(readWikiAttachment(issue, wrong), null);
+  for (const wrong of [{ ...side, by: "mallory" }, { ...side, gid: "other" }, { ...side, id: "other" }, { ...side, title: "not a wiki" }, { ...side, title: "rhogov-fedwiki-v1:{bad" }, { ...side, title: 'rhogov-fedwiki-v1:{"contentHash":1}' }, { ...side, title: side.title.replace("https%3A", "http%3A") }, { ...side, title: side.title + " " }]) assert.equal(readWikiAttachment(issue, wrong), null);
   assert.equal(readWikiAttachment(issue, null), null);
   assert.throws(() => encodeWikiAttachment({ ...imp.document, contentHash: "bad" }));
   assert.equal(wikiOpenCall(issue.id, issue.gid, imp.document)[1][2], JSON.stringify(side.title));
   assert.ok(!side.title.includes("Proposal"));
+  assert.match(side.title, /^rhogov-fedwiki-v1:[A-Za-z0-9%_.!~*()\x27-]+$/);
+  assert.ok(!wikiOpenCall(issue.id, issue.gid, imp.document)[1][2].includes("\\"));
+  const unicode = { ...imp.document, fedwikiUrl: "https://wiki.example/قانون-%22.json" };
+  const encoded = encodeWikiAttachment(unicode);
+  assert.deepEqual(readWikiAttachment(issue, { ...side, title: encoded }), { ...unicode, fedwikiUrl: publicWikiUrl(unicode.fedwikiUrl) });
+  assert.equal(readWikiAttachment(issue, { ...side, title: "rhogov-fedwiki-v1:%ZZ" }), null);
   assert.ok(!encodeWikiAttachment(importWikiDocument(raw).document).includes("fedwikiUrl"));
 });
 test("public URL excludes credentials, queries and fragments", () => {

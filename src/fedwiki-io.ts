@@ -18,12 +18,14 @@ export function publicWikiUrl(raw: string): string {
 export function encodeWikiAttachment(doc: Attachment): string {
   const contentHash = doc.contentHash, provenanceDigest = doc.provenanceDigest;
   if (!hex.test(contentHash) || !hex.test(provenanceDigest)) throw new Error("Invalid document digest");
-  return prefix + canonicalJson({ contentHash, provenanceDigest, ...(doc.fedwikiUrl ? { fedwikiUrl: publicWikiUrl(doc.fedwikiUrl) } : {}) });
+  // Match the existing council-definition wire convention: Rholang string literals
+  // cannot carry JSON escaped quotes. Percent-encode before passing through q().
+  return prefix + encodeURIComponent(canonicalJson({ contentHash, provenanceDigest, ...(doc.fedwikiUrl ? { fedwikiUrl: publicWikiUrl(doc.fedwikiUrl) } : {}) }));
 }
 export function readWikiAttachment(issue: Pick<Issue, "id" | "gid" | "by">, side: Pick<Issue, "id" | "gid" | "by" | "title"> | null): WikiIssueDocument | null {
   if (!side || side.id !== wikiIssueId(issue.id) || side.gid !== issue.gid || side.by !== issue.by || !side.title.startsWith(prefix)) return null;
   try {
-    const parsed = JSON.parse(side.title.slice(prefix.length));
+    const parsed = JSON.parse(decodeURIComponent(side.title.slice(prefix.length)));
     if (!parsed || typeof parsed.contentHash !== "string" || typeof parsed.provenanceDigest !== "string" || (parsed.fedwikiUrl !== undefined && typeof parsed.fedwikiUrl !== "string")) return null;
     if (encodeWikiAttachment(parsed) !== side.title) return null;
     return { ...parsed, forks: [] };
