@@ -158,6 +158,23 @@ export class RNode {
     return hash;
   }
 
+  /** Fresh anchor for explicit evidence reads; no cached or finalized fallback. */
+  async evidenceAnchor(): Promise<string> {
+    const blocks = await this.request("/api/blocks/1") as { blockHash?: string }[];
+    const hash = Array.isArray(blocks) ? blocks[0]?.blockHash : undefined;
+    if (typeof hash !== "string" || !/^[0-9a-f]{64}$/i.test(hash)) throw new NodeError("Missing evidence block hash");
+    return hash;
+  }
+
+  /** Strict post-state read against one specified block. Never falls back. */
+  async exploreAt(term: string, blockHash: string): Promise<RhoValue[]> {
+    if (!/^[0-9a-f]{64}$/i.test(blockHash)) throw new NodeError("Invalid evidence block hash");
+    const r = await this.post("/api/explore-deploy-by-block-hash", { term, blockHash, usePreStateHash: false });
+    const expr = (r as { expr?: unknown[] } | null)?.expr;
+    if (!Array.isArray(expr) || !expr.length) throw new NodeError("Missing pinned evidence response");
+    return expr.map(decode);
+  }
+
   /**
    * The hash of this node's genesis block: what tells one chain from another at
    * the same URL. A network restarted from a new genesis answers a different hash.
