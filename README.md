@@ -152,8 +152,8 @@ Both then read and write the same groups, delegations, ratings and ballots.
 
 rhogov is one place where four ideas from the
 [Quantum Logical Framework](https://github.com/rhovision-org/quantum-logical-framework) show up.
-quantum-os's [Where the quantum is](https://github.com/rhovision-org/quantum-os/blob/work/docs/the-quantum.md)
-states them once for every repository. In rhogov, each is a reading of a mechanism already described
+A page stating them once for every repository is proposed in
+[quantum-os#361](https://github.com/rhovision-org/quantum-os/pull/361). In rhogov, each is a reading of a mechanism already described
 above, not a new claim about what that mechanism does:
 
 - **An a priori database of the possible.** An issue's options and every member's delegation, ratings
@@ -161,8 +161,9 @@ above, not a new claim about what that mechanism does:
   before anything is decided.
 - **Native active inference.** Standing, weights and outcomes are computed by the node's `rho:gov:*`
   natives in one read-only query (`standingProgram` in `gov.ts`), never by policy in a contract.
-  Calibrated weights from the exact Bayesian (MrE) update are proposed, opt-in, in
-  [#119](https://github.com/rhovision-org/rhogov/issues/119); they are not built.
+  Calibrated weights from a maximum-relative-entropy (MrE) update are proposed, opt-in, in
+  [#119](https://github.com/rhovision-org/rhogov/issues/119); they are not built, and depend on the
+  `rho:mre:update` native scoped in [rholo#562](https://github.com/rhovision-org/rholo/issues/562).
 - **Strange loops, or reflection.** Anyone can read the community's own record back and recompute
   its standing and results from it. The result is a reading of that record, not a claim on top of it.
 - **History selection.** What lands on chain is the community's selected history: the votes that
