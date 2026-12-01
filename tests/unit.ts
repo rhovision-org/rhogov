@@ -16,6 +16,7 @@ import { filterPeople, looksLike, nameError, resolvePerson, suggestNames } from 
 import { revAddressOf } from "../src/chain/keys";
 import { decryptKeystore, encryptKeystore, ethAddressOf, keystoreFileName, looksLikeKeystore } from "../src/chain/keystore";
 import { decode, NotCarried, RNode, type Tick } from "../src/chain/node";
+import { chainFailure } from "../src/chain/errors";
 import { forgetPending, keepPending, pendingFor, pendingWrites, ReceiptRefused, writeId } from "../src/ui/pending-writes";
 
 // Node has no localStorage. The app's storage helpers tolerate that, but
@@ -33,6 +34,18 @@ const ok = (label: string, cond: boolean, got?: unknown) => {
   console.log(`${cond ? "  ok  " : "  FAIL"} ${label}${cond ? "" : `  got ${JSON.stringify(got)}`}`);
 };
 const eq = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+// A failed read has three different meanings, and the card must not turn a
+// temporary refusal into a lost community (rhogov#122). The first case is the
+// playground's verbatim 503 body.
+ok("a throttled node is busy, not a missing contract", chainFailure("resource state throttled: headroom below the throttle floor (528 MiB available); new deploy and explore work is refused while the node is throttled") === "busy");
+ok("a critical node is busy", chainFailure("resource state critical: headroom below the critical floor (210 MiB available)") === "busy");
+ok("an unavailable node is busy", chainFailure("resource state unavailable: resource facts are unreadable") === "busy");
+ok("a bare HTTP 503 is busy", chainFailure("HTTP 503") === "busy");
+ok("a short throttled body is busy", chainFailure("throttled") === "busy");
+ok("a refusal that mentions the network is still busy", chainFailure("resource state throttled on network playground: headroom below the throttle floor") === "busy");
+ok("a node that never answered is unreachable", chainFailure("Can't reach the node at https://playground.rhobot.net (Failed to fetch)") === "unreachable");
+ok("a missing contract stays a contract failure", chainFailure("unexpected answer: nothing readable") === "contracts");
 
 // RhoExpr: both the C38 `data` envelope and the older bare form.
 ok("decode envelope int", decode({ ExprInt: { data: 42 } }) === 42);
