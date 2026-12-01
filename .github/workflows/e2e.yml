@@ -38,6 +38,7 @@ jobs:
           for i in $(seq 1 60); do curl -sf http://127.0.0.1:40403/status && exit 0; sleep 2; done
           cat rnode.log; exit 1
       - run: npm run build
+      - run: node --import tsx tests/council-sealed-chain.ts
       - run: npm run test:e2e
         env: { RHOGOV_NODE: "http://127.0.0.1:40403" }
       - if: failure()
