@@ -1,0 +1,38 @@
+name: council-consent-native
+on:
+  pull_request:
+    paths:
+      - 'src/chain/council-consent*'
+      - 'src/chain/council-workflows-rho.js'
+      - 'src/chain/gov.ts'
+      - 'tests/council-sealed-chain.ts'
+      - '.github/workflows/council-consent.yml'
+jobs:
+  native:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: rhovision-org/quantum-os
+          path: quantum-os
+          sparse-checkout: |
+            bin
+            scripts/localnet
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Start disposable node
+        run: |
+          (bash quantum-os/scripts/localnet/run-node.sh --fresh > rnode.log 2>&1 &)
+          for i in $(seq 1 60); do curl -sf http://127.0.0.1:40403/status && exit 0; sleep 2; done
+          cat rnode.log; exit 1
+      - run: node --import tsx tests/council-sealed-chain.ts
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: consent-native-log
+          path: rnode.log
