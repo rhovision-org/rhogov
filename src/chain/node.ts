@@ -16,7 +16,7 @@
 // both forms").
 
 import { type DeployData, revAddressOf, signDeployData, signLegacyDeployData } from "./keys";
-import TESTNET_RELEASE from "./releases/testnet.json";
+import TESTNET_RELEASE from "./releases/testnet.json" with { type: "json" };
 
 export type RhoValue =
   | null
