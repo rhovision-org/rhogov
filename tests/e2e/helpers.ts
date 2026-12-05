@@ -1,8 +1,10 @@
 import { type Browser, type Page, expect } from "@playwright/test";
 import { resolve } from "node:path";
+import { localnetExploreQueue } from "../localnet-explore";
 
-export const APP = "file://" + resolve("dist/index.html");
+export const APP = process.env.RHOGOV_APP_URL ?? ("file://" + resolve("dist/index.html"));
 export const NODE = process.env.RHOGOV_NODE ?? "http://127.0.0.1:40403";
+const explore = localnetExploreQueue(NODE);
 
 // Throwaway keys funded at genesis by quantum-os scripts/localnet/wallet.txt.
 // Worthless anywhere else; never use them on a network that holds value.
@@ -15,6 +17,9 @@ export const KEYS: Record<string, string> = {
 
 export async function person(browser: Browser, name: string): Promise<Page> {
   const ctx = await browser.newContext();
+  if (explore) await ctx.route(explore.matches, (route) => explore.run(async () => {
+    await route.fulfill({ response: await route.fetch() });
+  }));
   const page = await ctx.newPage();
   page.on("pageerror", (e) => { throw new Error(`${name}: ${e.message}`); });
   return page;
