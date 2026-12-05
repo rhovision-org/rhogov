@@ -1,7 +1,7 @@
 import { type Browser, type Page, expect } from "@playwright/test";
 import { resolve } from "node:path";
 
-export const APP = "file://" + resolve("dist/index.html");
+export const APP = process.env.RHOGOV_APP_URL ?? ("file://" + resolve("dist/index.html"));
 export const NODE = process.env.RHOGOV_NODE ?? "http://127.0.0.1:40403";
 
 // Throwaway keys funded at genesis by quantum-os scripts/localnet/wallet.txt.
