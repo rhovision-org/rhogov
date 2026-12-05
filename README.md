@@ -30,7 +30,9 @@ network peer is the **rnode HTTP API** you point it at, which answers CORS with 
 no backend, no relay, no database and no account:
 
 - your **key** is generated in, and never leaves, the browser; it signs deploys locally
-  (secp256k1 over blake2b256 of `DeployDataProto`, as rnode verifies). You can save it as
+  (secp256k1 over Rholo's genesis-bound deploy preimage). Before a signed write the
+  browser compares the selected shard's genesis with the accepted chain. Testnet has a
+  committed release pin. You can save the key as
   a password-protected keystore file (Web3 Secret Storage v3, which geth and MetaMask
   read) and bring it back from one;
 - what the browser remembers is kept **per chain** (node URL + genesis block hash). The
