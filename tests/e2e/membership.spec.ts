@@ -36,14 +36,18 @@ test.describe.serial("a group invitation follows the key", () => {
     await expect(alice.locator(".modal").getByText("not known in your communities yet")).toBeVisible();
     await alice.getByRole("button", { name: "Invite", exact: true }).click();
     await settle(alice);
+
+    // Both Bob contexts are suite-owned: later serial tests inspect the same
+    // browsers. Keep them blank until their respective onboarding steps.
+    bobA = await person(browser, "membership-bob-a");
+    bobB = await person(browser, "membership-bob-b");
   });
 
   test.afterAll(async () => {
     for (const p of [alice, bobA, bobB]) if (p) await p.context().close();
   });
 
-  test("the invitee sees the pending invitation, then the note", async ({ browser }) => {
-    bobA = await person(browser, "membership-bob-a");
+  test("the invitee sees the pending invitation, then the note", async () => {
     await onboard(bobA, "Bob", invite);
     await settle(bobA);
 
@@ -65,8 +69,7 @@ test.describe.serial("a group invitation follows the key", () => {
     await expect(card.getByText("Waiting for you")).toBeVisible();
   });
 
-  test("a second browser sees the invitation from chain, without the note", async ({ browser }) => {
-    bobB = await person(browser, "membership-bob-b");
+  test("a second browser sees the invitation from chain, without the note", async () => {
     await onboard(bobB, "Bob", invite);
     await settle(bobB);
 
