@@ -2,7 +2,8 @@
 // a fresh browser, tracks the live membership, and survives deleting the note.
 //
 //   npm run build && RHOGOV_NODE=http://127.0.0.1:40403 npm run test:e2e -- membership
-import { expect, test, type Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
+import { test } from "./fixtures";
 import { revAddressOf } from "../../src/chain/keys";
 import { KEYS, open, onboard, person, settle, startCommunity } from "./helpers";
 import { seed, type Invite } from "./helpers-audit";

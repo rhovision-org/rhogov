@@ -7,7 +7,8 @@
 //
 // The *working* invite behaviour — opening a community you already know — is a guard
 // and lives in tests/e2e/cold-start.spec.ts, where it runs in the normal suite.
-import { expect, test } from "@playwright/test";
+import { expect } from "@playwright/test";
+import { test } from "../fixtures";
 import { APP, KEYS, coldStart, decodeInvite, open, person, seed, type Invite } from "../helpers-audit";
 
 // NOT .serial: an audit must enumerate every finding. See cold-start.probe.spec.ts.

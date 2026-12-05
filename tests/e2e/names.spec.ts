@@ -1,7 +1,8 @@
 // Names belong to keys. Switching to an existing key brings its own name back;
 // a label merely typed when joining a group (by an old key, say) never blocks
 // or passes for the person who claimed the name. Names are shown, never addresses.
-import { expect, test } from "@playwright/test";
+import { expect } from "@playwright/test";
+import { test } from "./fixtures";
 import { Gov } from "../../src/chain/gov";
 import { generateKey, revAddressOf } from "../../src/chain/keys";
 import { RNode } from "../../src/chain/node";

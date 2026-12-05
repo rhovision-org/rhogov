@@ -23,7 +23,7 @@ jobs:
   localnet:
     if: github.event_name == 'schedule' || inputs.target != 'playground'
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
@@ -63,7 +63,8 @@ jobs:
           cat rnode.log; exit 1
       - run: npm run build
       - run: npm run test:chain -- --node http://127.0.0.1:40403
-      - run: npm run test:e2e
+      # Diagnose one transient failure without passing a flaky release gate.
+      - run: npm run test:e2e -- --retries=1 --fail-on-flaky-tests
         env: { RHOGOV_NODE: "http://127.0.0.1:40403" }
       - if: failure()
         uses: actions/upload-artifact@v4
