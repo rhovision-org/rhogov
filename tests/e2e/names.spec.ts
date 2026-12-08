@@ -5,8 +5,9 @@ import { expect, test } from "@playwright/test";
 import { Gov } from "../../src/chain/gov";
 import { generateKey, revAddressOf } from "../../src/chain/keys";
 import { RNode } from "../../src/chain/node";
+import { NoDirectory, resolveNames } from "../../src/chain/profile";
 import { parseInvite } from "../../src/state";
-import { APP, KEYS, NODE, onboard, open, person, settle, startCommunity } from "./helpers";
+import { APP, NODE, onboard, open, person, settle, startCommunity } from "./helpers";
 
 test("switching to an existing key brings its name; a stray label doesn't block it", async ({ browser }) => {
   const alice = await person(browser, "Alice");
@@ -19,11 +20,23 @@ test("switching to an existing key brings its name; a stray label doesn't block 
   await node.faucet(revAddressOf(jim));
   await expect.poll(async () => (await node.balance(revAddressOf(jim))) ?? 0, { timeout: 120_000 }).toBeGreaterThan(0);
 
-  // Dave's old key joins an open group as `name`: a label only, never a claim.
-  const dave = new Gov(c, () => KEYS.Dave);
+  // Use a fresh key for the label-only member too. Shared fixture keys may
+  // already own a chain-wide directory name from an earlier browser test.
+  const daveKey = generateKey(), daveAddr = revAddressOf(daveKey);
+  await node.faucet(daveAddr);
+  await expect.poll(async () => (await node.balance(daveAddr)) ?? 0, { timeout: 120_000 }).toBeGreaterThan(0);
+  const dave = new Gov(c, () => daveKey);
   await dave.createGroup("club", "Club", "open");
   await dave.leave("club");
   await dave.join("club", name);
+  // Verify the test premise from the chain before checking browser rendering.
+  expect((await dave.group("club"))?.members.find(m => m.addr === daveAddr)?.label).toBe(name);
+  expect((await dave.names())[daveAddr]).toBeUndefined();
+  const directory = await resolveNames(node, [daveAddr]).catch(error => {
+    if (error instanceof NoDirectory) return {} as Record<string, string>;
+    throw error;
+  });
+  expect(directory[daveAddr]).toBeUndefined();
 
   // On his computer Jim claims `name` with his key. Nothing says it's taken.
   const computer = await person(browser, "Jim's computer");
