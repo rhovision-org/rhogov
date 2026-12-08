@@ -31,3 +31,9 @@ deploy. The browser loses a real HTTP response, reloads, recovers the original s
 and waits for the install's inclusion block to finalize. The JSON evidence in the Playwright output directory captures both
 build pins, the deploy and block IDs, the recovered contract addresses and the number of
 installation POSTs. This is a local acceptance result for the chosen artifacts.
+
+For reproducible hosted acceptance, dispatch the existing e2e workflow on the candidate
+ref with target `localnet-release`. It uses the same pinned D-1 fixture, a fresh loopback
+chain, the exact checked-out frontend build and the dedicated acceptance runner. Download
+`pinned-release-acceptance` for the manifest and result; a successful run is local fixture
+evidence, not public Testnet or Pages authorization.
