@@ -4,7 +4,8 @@
 // EXPECTED RED. Each probe below asserts the behaviour a first-time user needs and
 // fails until the finding it names (CS-nnn, docs/audit/cold-start-protocol.md) is
 // fixed. A red here is a finding, not a broken test.   npm run test:audit
-import { expect, test, type Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
+import { test } from "../fixtures";
 import { coldStart, firstGroupAndVote, jargonHits, onboard, open, person, settle, visibleText } from "../helpers-audit";
 
 // NOT .serial: an audit must enumerate every finding, and serial mode aborts a file

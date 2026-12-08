@@ -1,23 +1,11 @@
 // A signed write that may still land is remembered across a reload, is not
 // started again, and can be looked up from Account (#65's reload half).
-import { expect, test, type Page } from "@playwright/test";
+import { expect } from "@playwright/test";
+import { test } from "./fixtures";
 import { APP, onboard, open, person, settle, startCommunity } from "./helpers";
-
-// These tests exercise write receipts. Read the actual node, but serialize exploratory
-// requests so a small loopback node's read admission budget does not mask the receipt check.
-async function serializeExplorations(page: Page) {
-  let queue = Promise.resolve();
-  await page.route(/\/api\/(?:v1\/)?explore-deploy(?:-by-block-hash)?$/, async route => {
-    const current = queue.then(async () => { await route.fulfill({ response: await route.fetch() }); });
-    queue = current.catch(() => {});
-    await current;
-  });
-}
-
 
 test("a write still unknown is remembered across a reload, not repeated, and checked from Account", async ({ browser }) => {
   const alice = await person(browser, "Alice");
-  await serializeExplorations(alice);
   await onboard(alice, "Alice");
   await startCommunity(alice, `Pending ${Date.now()}`);
   await settle(alice);
@@ -75,7 +63,6 @@ test("a write still unknown is remembered across a reload, not repeated, and che
 
 test("when the browser can't keep a note of the signature, nothing is sent", async ({ browser }) => {
   const alice = await person(browser, "Alice");
-  await serializeExplorations(alice);
   await onboard(alice, "Alice");
   await startCommunity(alice, `Refused ${Date.now()}`);
   await settle(alice);
@@ -108,7 +95,6 @@ test("when the browser can't keep a note of the signature, nothing is sent", asy
 
 test("with review on, the exact rholang is shown, and Cancel signs nothing", async ({ browser }) => {
   const alice = await person(browser, "Alice");
-  await serializeExplorations(alice);
   await onboard(alice, "Alice");
   await startCommunity(alice, `Review ${Date.now()}`);
   await settle(alice);

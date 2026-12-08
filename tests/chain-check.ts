@@ -8,9 +8,18 @@
 import { Gov, makeId, type Community } from "../src/chain/gov";
 import { RNode } from "../src/chain/node";
 import { revAddressOf } from "../src/chain/keys";
+import { localnetExploreQueue } from "./localnet-explore";
 
 const arg = (f: string, d: string) => { const i = process.argv.indexOf(f); return i >= 0 ? process.argv[i + 1] : d; };
 const NODE = arg("--node", "http://127.0.0.1:40403");
+const explore = localnetExploreQueue(NODE);
+if (explore) {
+  const fetchNode = globalThis.fetch;
+  globalThis.fetch = (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : input);
+    return explore.matches(url) ? explore.run(() => fetchNode(input, init)) : fetchNode(input, init);
+  };
+}
 const KEYS = {
   alice: "0b60b3ffcc43a607e037c3da3c1ed366261d742288abdf92d53cf80b9e3cf98f",
   bob: "13487106542b1c1472c4af4bf29031ecbad42464a82e38b6f0e18a09bbf54f12",

@@ -8,7 +8,8 @@
 // from outside the session is opened and no third-party community is touched.
 //
 // Declaration order matters and is deliberate: RP6 kills this page's API routes, so it runs last.
-import { expect, test, type Dialog, type Page } from "@playwright/test";
+import { expect, type Dialog, type Page } from "@playwright/test";
+import { test } from "../fixtures";
 import {
   coldStart, firstGroupAndVote, joinGroup, onboard, open, person, reviewDialog, settle, visibleText,
 } from "../helpers-redteam";
