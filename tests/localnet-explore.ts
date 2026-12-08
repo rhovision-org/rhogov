@@ -14,3 +14,12 @@ export function localnetExploreQueue(node: string) {
     },
   };
 }
+
+/** One test-process transport boundary for direct Node/Gov reads. */
+export function queuedExploreFetch(queue: NonNullable<ReturnType<typeof localnetExploreQueue>>,
+  fetchNode: typeof fetch): typeof fetch {
+  return (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : input);
+    return queue.matches(url) ? queue.run(() => fetchNode(input, init)) : fetchNode(input, init);
+  };
+}
