@@ -7,7 +7,8 @@
 // user, and opening an invite to a community you already know.
 //
 //   npm run build && RHOGOV_NODE=http://127.0.0.1:40403 npm run test:e2e -- cold-start
-import { expect, test, type Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
+import { test } from "./fixtures";
 import { APP, KEYS, NODE, coldStart, decodeInvite, lsCommunities, open, person, seed, type Invite } from "./helpers-audit";
 
 test.describe("cold start keeps working", () => {
