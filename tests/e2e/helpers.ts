@@ -1,10 +1,12 @@
-import { type Browser, type BrowserContext, type Page, expect } from "@playwright/test";
+import { type Browser, type Page, expect } from "@playwright/test";
 import { resolve } from "node:path";
 import { localnetExploreQueue } from "../localnet-explore";
+import { installExploreRouting } from "./explore-lifecycle";
+export { installExploreRouting } from "./explore-lifecycle";
 
 export const APP = process.env.RHOGOV_APP_URL ?? ("file://" + resolve("dist/index.html"));
 export const NODE = process.env.RHOGOV_NODE ?? "http://127.0.0.1:40403";
-const explore = localnetExploreQueue(NODE);
+export const explore = localnetExploreQueue(NODE);
 
 // Throwaway keys funded at genesis by quantum-os scripts/localnet/wallet.txt.
 // Worthless anywhere else; never use them on a network that holds value.
@@ -14,31 +16,6 @@ export const KEYS: Record<string, string> = {
   Carol: "babf57fd43a2c5b46596fa24f20e7f4b7892f66c5d0413f146cac2b9ce9ea902",
   Dave: "7707a3e05728428b7a2f4464169eeb3436ea5eda112a4c4a97685d2651bf9895",
 };
-
-/** Serialize loopback reads without retaining work for a closed browser context. */
-export async function installExploreRouting(ctx: BrowserContext, queue: NonNullable<ReturnType<typeof localnetExploreQueue>>) {
-  let contextClosed = false;
-  ctx.once("close", () => { contextClosed = true; });
-  await ctx.route(queue.matches, route => {
-    // Capture the originating frame while the route still belongs to a live page.
-    const frame = route.request().frame();
-    const page = frame.page();
-    const closed = () => contextClosed || page.isClosed() || frame.isDetached()
-      || ctx.browser()?.isConnected() === false;
-    return queue.run(async () => {
-      // A request may have waited behind another browser's exploration.
-      if (closed()) return;
-      try {
-        const response = await route.fetch();
-        if (!closed()) await route.fulfill({ response });
-      } catch (error) {
-        // A closing page cancels its in-flight route. Errors on live pages are
-        // still test failures; do not turn real network failures into passes.
-        if (!closed()) throw error;
-      }
-    });
-  });
-}
 
 export async function person(browser: Browser, name: string): Promise<Page> {
   const ctx = await browser.newContext();

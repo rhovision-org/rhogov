@@ -16,7 +16,7 @@ on:
       target:
         description: "Which node to test against"
         type: choice
-        options: [both, localnet, playground]
+        options: [both, localnet, localnet-lifecycle, playground]
         default: both
 concurrency: { group: e2e, cancel-in-progress: false }
 jobs:
@@ -64,14 +64,19 @@ jobs:
       - run: npm run build
       - run: npm run test:chain -- --node http://127.0.0.1:40403
       # Diagnose one transient failure without passing a flaky release gate.
+      - name: Lifecycle and admission regressions (no retries)
+        if: inputs.target == 'localnet-lifecycle'
+        run: npm run test:e2e -- --retries=0 --fail-on-flaky-tests tests/e2e/explore-routing.spec.ts tests/e2e/context-ownership.spec.ts tests/e2e/failures.spec.ts tests/e2e/inbox-history.spec.ts tests/e2e/names.spec.ts
+        env: { RHOGOV_NODE: "http://127.0.0.1:40403" }
       - run: npm run test:e2e -- --retries=1 --fail-on-flaky-tests
+        if: inputs.target != 'localnet-lifecycle'
         env: { RHOGOV_NODE: "http://127.0.0.1:40403" }
       - if: failure()
         uses: actions/upload-artifact@v4
         with: { name: e2e-localnet, path: "test-results\nrnode.log", retention-days: 14 }
 
   playground:
-    if: github.event_name == 'schedule' || inputs.target != 'localnet'
+    if: github.event_name == 'schedule' || inputs.target == 'both' || inputs.target == 'playground'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:

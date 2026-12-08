@@ -1,3 +1,4 @@
+import { closeTestContext } from "./explore-lifecycle";
 // cold-start.spec.ts — the first ten minutes' *working* behaviour, kept green.
 //
 // The audit of this path (docs/audit/register.md) found eight things wrong. Those are
@@ -21,7 +22,7 @@ test.describe("cold start keeps working", () => {
     invite = await coldStart(page, "Carol");
     c = decodeInvite(invite);
   });
-  test.afterAll(async () => { await page.context().close(); });
+  test.afterAll(async () => { await closeTestContext(page.context()); });
 
   test("Help knows the right next step for a brand-new community", async () => {
     await open(page, "#/");
@@ -43,7 +44,7 @@ test.describe("cold start keeps working", () => {
     await expect(p.getByRole("button", { name: "I have a key" })).toBeVisible();
     await p.getByRole("button", { name: "Change" }).click();
     await expect(p.getByRole("radio", { name: /Another node/ })).toBeVisible();
-    await p.context().close();
+    await closeTestContext(p.context());
   });
 
   test("a keyed user with no community resumes at the community step", async ({ browser }) => {
@@ -51,7 +52,7 @@ test.describe("cold start keeps working", () => {
     await seed(p, { key: KEYS.Dave, name: "Dave", communities: [], active: null });
     await open(p, "#/");
     await expect(p.getByRole("heading", { name: "Join or start a community" })).toBeVisible();
-    await p.context().close();
+    await closeTestContext(p.context());
   });
 
   test("an invite to a community you already have opens it", async ({ browser }) => {
@@ -63,6 +64,6 @@ test.describe("cold start keeps working", () => {
     await openBtn.click();
     await expect(p).toHaveURL(/#\/$/);
     expect((await lsCommunities(p)).length, "opening a known community must not add a duplicate").toBe(1);
-    await p.context().close();
+    await closeTestContext(p.context());
   });
 });

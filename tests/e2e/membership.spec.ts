@@ -1,3 +1,4 @@
+import { closeTestContext } from "./explore-lifecycle";
 // membership.spec.ts — a group invitation is chain state. It follows the key to
 // a fresh browser, tracks the live membership, and survives deleting the note.
 //
@@ -44,7 +45,7 @@ test.describe.serial("a group invitation follows the key", () => {
   });
 
   test.afterAll(async () => {
-    for (const p of [alice, bobA, bobB]) if (p) await p.context().close();
+    for (const p of [alice, bobA, bobB]) if (p) await closeTestContext(p.context());
   });
 
   test("the invitee sees the pending invitation, then the note", async () => {
@@ -100,7 +101,7 @@ test.describe.serial("a group invitation follows the key", () => {
     await open(carol, "#/inbox");
     await expect(carol.getByText("Waiting for you")).toHaveCount(0);
     await expect(carol.getByText("Inner circle")).toHaveCount(0);
-    await carol.context().close();
+    await closeTestContext(carol.context());
   });
 });
 
@@ -135,5 +136,5 @@ test("last-known membership is shown when the node cannot be read", async ({ bro
   await open(p, "#/");
   await expect(p.getByText("You were invited to join")).toBeVisible();
   await expect(p.getByText("Last known")).toBeVisible();
-  await p.context().close();
+  await closeTestContext(p.context());
 });
