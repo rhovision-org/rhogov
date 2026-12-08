@@ -1,3 +1,4 @@
+import { closeTestContext } from "../explore-lifecycle";
 // invite.probe.spec.ts — entry states S5–S6: arriving from an invite link.
 // Personas: the stranded stranger (P-A) and the invited outsider with no key (P-F).
 //
@@ -20,7 +21,7 @@ test.describe("invitations (S5–S7)", () => {
     const host = await person(browser, "invite-host");
     invite = await coldStart(host, "Bob");
     c = decodeInvite(invite);
-    await host.context().close();
+    await closeTestContext(host.context());
   });
 
   test("P6 — a damaged invite offers a way out in the page [CS-006]", async ({ browser }) => {

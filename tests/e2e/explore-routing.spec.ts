@@ -1,8 +1,8 @@
 import { createServer, type ServerResponse } from "node:http";
 import { expect } from "@playwright/test";
 import { test } from "./fixtures";
-import { installExploreRouting } from "./helpers";
-import { localnetExploreQueue } from "../localnet-explore";
+import { installExploreRouting, closeTestContext, closeTestContexts } from "./explore-lifecycle";
+import { localnetExploreQueue, queuedExploreFetch } from "../localnet-explore";
 
 for (const closeActive of [false, true]) {
   test(closeActive
@@ -15,8 +15,8 @@ for (const closeActive of [false, true]) {
       const url = req.url ?? "";
       if (url.startsWith("/api/explore-deploy")) {
         seen.push(url);
-        if (url.includes("hold")) { held = res; return; }
         res.setHeader("content-type", "application/json");
+        if (url.includes("hold")) { held = res; return; }
         res.end(JSON.stringify({ ok: true }));
         return;
       }
@@ -46,6 +46,7 @@ for (const closeActive of [false, true]) {
         });
       },
     };
+    const directFetch = queuedExploreFetch(tracked, globalThis.fetch);
     const aContext = await browser.newContext();
     const bContext = await browser.newContext();
     try {
@@ -58,27 +59,40 @@ for (const closeActive of [false, true]) {
       await expect.poll(() => !!held, { timeout: 5000 }).toBe(true);
       await b.evaluate(() => { void fetch("/api/explore-deploy?queued").catch(() => {}); });
       await expect.poll(() => queued, { timeout: 5000 }).toBe(2);
-      if (closeActive) await aContext.close();
-      else await bContext.close();
-      if (held && !held.destroyed && !held.writableEnded) held.end("{}");
+      const direct = directFetch(base + "/api/explore-deploy?direct");
+      expect(queued).toBe(3);
+      let disposed = false;
+      const closing = closeTestContext(closeActive ? aContext : bContext)
+        .then(() => { disposed = true; });
+      // Closing must not dispose an active fetch response or release a queued
+      // callback before the existing request reaches its terminal state.
+      expect(disposed).toBe(false);
+      expect(seen).toEqual(["/api/explore-deploy?hold"]);
+      held!.end("{}");
+      await closing;
+      expect(await (await direct).json()).toEqual({ ok: true });
 
       const survivor = closeActive ? b : a;
       const response = await survivor.evaluate(async () => {
         return await (await fetch("/api/explore-deploy?survivor")).json();
       });
       expect(response).toEqual({ ok: true });
-      expect(queued).toBe(3);
-      await expect.poll(() => completed.length).toBe(3);
+      expect(queued).toBe(4);
+      await expect.poll(() => completed.length).toBe(4);
       expect(failures).toEqual([]);
-      // Chromium may release a pending read directly when disposing routing.
-      // The invariant is that the queued callback resolves without a teardown
-      // error and the surviving context still gets its own response.
-      if (closeActive) expect(seen).toContain("/api/explore-deploy?queued");
+      expect(seen).toEqual([
+        "/api/explore-deploy?hold",
+        ...(closeActive ? ["/api/explore-deploy?queued"] : []),
+        "/api/explore-deploy?direct",
+        "/api/explore-deploy?survivor",
+      ]);
     } finally {
       if (held && !held.destroyed && !held.writableEnded) held.end("{}");
-      await Promise.allSettled([aContext.close(), bContext.close()]);
-      server.closeAllConnections();
-      await new Promise<void>(resolve => server.close(() => resolve()));
+      try { await closeTestContexts([aContext, bContext]); }
+      finally {
+        server.closeAllConnections();
+        await new Promise<void>(resolve => server.close(() => resolve()));
+      }
     }
   });
 }

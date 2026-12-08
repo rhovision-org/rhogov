@@ -1,3 +1,4 @@
+import { closeTestContext } from "../explore-lifecycle";
 // cold-start.probe.spec.ts — entry state S2: a real key, a real community, and
 // nothing in it. Personas: the impatient clicker (P-B) and the non-crypto user (P-E).
 //
@@ -21,7 +22,7 @@ test.describe("cold start with an empty community (S2)", () => {
     page = await person(browser, "coldstart");
     invite = await coldStart(page, "Alice");
   });
-  test.afterAll(async () => { await page.context().close(); });
+  test.afterAll(async () => { await closeTestContext(page.context()); });
 
   test("P1 — Home says what rhogov is for [CS-001]", async () => {
     await open(page, "#/");
@@ -61,7 +62,7 @@ test.describe("cold start with an empty community (S2)", () => {
     await open(bob, groupHash);
     await bob.getByRole("button", { name: "Join group" }).first().click();
     await settle(bob);
-    await bob.context().close();
+    await closeTestContext(bob.context());
   });
 
   test("P4 — no unglossed jargon on the cold-start screens [CS-004]", async () => {
