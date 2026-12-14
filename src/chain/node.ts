@@ -391,6 +391,21 @@ export class RNode {
     throw new StillUnknown(sig, "The node hasn't confirmed finality for this deploy yet. Don't repeat it yet: check the saved signature in Account or look for the community you already started.");
   }
 
+  /** Recheck a saved receipt against settlement and its exact execution result, once. */
+  async receiptValues(receipt: SettlementReceipt): Promise<RhoValue[]> {
+    if (!receipt.sig || !/^[a-f0-9]{64}$/i.test(receipt.blockHash) ||
+        !/^[a-f0-9]{64}$/i.test(receipt.genesis))
+      throw new NodeError("Invalid settlement receipt");
+    const node = new RNode(this.url, receipt.genesis);
+    const row = await node.settlement(receipt.sig);
+    if (row.blockHash !== receipt.blockHash || await node.terminal(receipt.sig, row) !== "landed")
+      throw new NodeError("Receipt settlement mismatch");
+    const executed = await node.execution(receipt.sig, row);
+    if (!Array.isArray(executed?.deployResult))
+      throw new NodeError("Receipt execution mismatch");
+    return executed.deployResult.map(decode);
+  }
+
   /** One check of a saved write. Clear its receipt only after finality. */
   async deployStatus(sig: string): Promise<"landed" | "failed" | "waiting"> {
     const row = await this.settlement(sig);

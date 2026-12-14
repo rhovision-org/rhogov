@@ -623,7 +623,7 @@ export class Gov {
    * The Tick.review callback must approve the exact rholang before signing.
    */
   async handoffSuccessCharter(charter: ExportedCharter, onTick?: Tick):
-    Promise<CharterStatus & {submitted:boolean; openingReceipt?:SettlementReceipt}> {
+    Promise<CharterStatus & {submitted:boolean; openingReceipt?:SettlementReceipt; openingEvidence?: "reported-opened" | "already" | "unverified"}> {
     if (!onTick?.review) throw new GovError("explicit human review is required to hand off a charter");
     encodeCharterTitle(charter); // full off-chain validation
     const group=await this.group(charter.group.id);
@@ -635,7 +635,7 @@ export class Gov {
     if (prior) {
       if (opening(charter, prior.voters).title !== prior.title)
         throw new GovError("idempotency collision or signature-set mismatch");
-      return {...readCharterIssue(prior, charter.group.id, charter.charterHash), submitted:false};
+      return {...readCharterIssue(prior, charter.group.id, charter.charterHash), submitted:false, openingEvidence:"unverified"};
     }
     // A real signed, separately confirmed Issue/4 write. We must never
     // automatically retry if submission or post-read has an ambiguous outcome.
@@ -659,9 +659,9 @@ export class Gov {
       if (!openingReceipt) throw new GovError("missing opening receipt");
       const snapshot = await this.readCharterOpening(charter, openingReceipt);
       if (snapshot.title !== plan.title) throw new GovError("opening differs from preview");
-      return {...snapshot.status, submitted:true, openingReceipt};
+      return {...snapshot.status, submitted:true, openingReceipt, openingEvidence:snapshot.openingEvidence};
     } catch (err) {
-      return {status:"unknown", proposalId:id, submitted:true, openingReceipt,
+      return {status:"unknown", proposalId:id, submitted:true, openingReceipt, openingEvidence:"unverified",
         reason:"Opening read-back failed. Keep the receipt and do not resubmit. " + String(err)};
     }
   }
@@ -669,16 +669,91 @@ export class Gov {
   /** Compare the two post-states using an already verified settlement receipt. */
   async readCharterOpening(charter: ExportedCharter, receipt: SettlementReceipt) {
     const gid = charter.group.id, id = charterProposalId(charter.charterHash);
+    const values = await this.node.receiptValues(receipt);
+    const answer = values[0];
+    if (values.length !== 1 || !Array.isArray(answer) || answer[1] !== id ||
+        !((answer[0] === "already" && answer.length === 2) ||
+          (answer[0] === "opened" && answer.length === 4 && answer[2] === gid &&
+            typeof answer[3] === "string" && answer[3].length > 0)))
+      throw new GovError("Unrecognized charter opening result");
+    const openingEvidence = answer[0] === "opened" ? "reported-opened" as const : "already" as const;
     const [groupRaw, issueRaw] = await Promise.all([
       this.node.readAtReceipt(core.readProgram(this.c.group, "groupOf", [q(gid)]), receipt),
       this.node.readAtReceipt(core.readProgram(this.c.issue, "issueOf", [q(id)]), receipt),
     ]);
     const group = toGroup(gid, groupRaw), issue = toIssue(id, issueRaw);
     if (!group || !issue) throw new GovError("missing opening state");
+    if (Object.values(asMap(asMap(issueRaw).voters)).some(v => v !== true))
+      throw new GovError("Malformed opening electorate");
+    if (openingEvidence === "reported-opened" && issue.by !== answer[3])
+      throw new GovError("Opening result opener mismatch");
+    // This is end-of-block evidence, not a witness of execution-time membership.
+    // In particular an "already" result cannot establish the original opening.
     verifyCharterSignatures(charter, group.members);
     const expected = opening(charter, group.members.map(m => m.addr));
     if (expected.title !== issue.title) throw new GovError("opening electorate or artifact mismatch");
-    return { title: issue.title, status: readCharterIssue(issue, gid, charter.charterHash) };
+    return { title: issue.title, opener: issue.by, voters: frozenRoll(issue.voters), openingEvidence,
+      status: readCharterIssue(issue, gid, charter.charterHash) };
+  }
+
+  /**
+   * Read-only diagnostic at the reported closing inclusion block.
+   * Neither a close tuple nor two settled block hashes prove the first close,
+   * causal ancestry, exact signed term, or execution-time electorate/weights.
+   * Keep the application pending until those independent gates are established.
+   */
+  async readCharterClosing(charter: ExportedCharter, openingReceipt: SettlementReceipt,
+      closingReceipt: SettlementReceipt) {
+    if (openingReceipt.genesis.toLowerCase() !== closingReceipt.genesis.toLowerCase() ||
+        openingReceipt.sig.toLowerCase() === closingReceipt.sig.toLowerCase())
+      throw new GovError("Closing requires a separate receipt on the original chain");
+    const gid = charter.group.id, id = charterProposalId(charter.charterHash);
+    const openingState = await this.readCharterOpening(charter, openingReceipt);
+    if (openingState.openingEvidence !== "reported-opened")
+      throw new GovError("Original opening result required");
+    const values = await this.node.receiptValues(closingReceipt);
+    const answer = values[0];
+    if (values.length !== 1 || !Array.isArray(answer) || answer.length !== 2 ||
+        answer[0] !== "closed" || answer[1] !== id)
+      throw new GovError("Unrecognized charter closing result");
+
+    const [issueRaw, groupRaw, nativeRaw] = await Promise.all([
+      this.node.readAtReceipt(core.readProgram(this.c.issue, "issueOf", [q(id)]), closingReceipt),
+      this.node.readAtReceipt(core.readProgram(this.c.group, "groupOf", [q(gid)]), closingReceipt),
+      this.node.readAtReceipt(standingProgram(this.c.group, gid, this.c.issue, id), closingReceipt),
+    ]);
+    const record = (v: unknown): v is Record<string, unknown> =>
+      !!v && typeof v === "object" && !Array.isArray(v);
+    if (!record(issueRaw) || !record(issueRaw.voters) ||
+        Object.values(issueRaw.voters).some(v => v !== true) ||
+        !record(issueRaw.ballots))
+      throw new GovError("Malformed closing issue state");
+    const issue = toIssue(id, issueRaw);
+    if (!issue || issue.status !== "closed" || issue.by !== openingState.opener ||
+        issue.title !== openingState.title ||
+        JSON.stringify(frozenRoll(issue.voters)) !== JSON.stringify(openingState.voters))
+      throw new GovError("Closing issue differs from opening");
+    readCharterIssue(issue, gid, charter.charterHash);
+    if (!record(groupRaw) || !record(groupRaw.members) || !record(groupRaw.admins))
+      throw new GovError("Missing closing group state");
+    if (!record(nativeRaw) || nativeRaw.mode !== "approval" ||
+        !record(nativeRaw.ballots) || !record(nativeRaw.weights) ||
+        !(nativeRaw.winner === null || ["approve", "reject", "abstain"].includes(nativeRaw.winner as string)))
+      throw new GovError("Malformed native tally");
+    // Compare raw ballots rather than the permissive generic UI decoder.
+    // Do not silently turn malformed entries into a valid empty or string ballot.
+    const sortedEntries = (m: Record<string, unknown>) =>
+      Object.keys(m).sort().map(k => [k, m[k]]);
+    if (JSON.stringify(sortedEntries(issueRaw.ballots)) !==
+        JSON.stringify(sortedEntries(nativeRaw.ballots)))
+      throw new GovError("Native tally snapshot mismatch");
+    const audit = auditVote(issue.voters, issueRaw.ballots, nativeRaw);
+    return {
+      ...audit, status: "pending" as const, proposalId: id,
+      openingReceipt, closingReceipt, closingEvidence: "reported-closed" as const,
+      snapshot: "closing-block-post-state" as const,
+      reason: "Awaiting independently verified opening/closing transitions and ratification policy",
+    };
   }
 
   // --- inbox -----------------------------------------------------------------
