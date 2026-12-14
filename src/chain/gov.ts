@@ -655,12 +655,30 @@ export class Gov {
       }
     });
     await this.openIssue(id, charter.group.id, plan.title, "approval", plan.options, plan.voters, gated);
-    const after=await this.issue(id);
-    if (!after) return {status:"unknown", proposalId:id,
-                         reason:"submitted but record not yet visible; do not auto-retry",
-                         submitted:true, openingReceipt};
-    if (after.title!==plan.title) throw new GovError("post-submit CHAIN_CONTENT_HASH_MISMATCH");
-    return {...readCharterIssue(after,charter.group.id,charter.charterHash),submitted:true, openingReceipt};
+    try {
+      if (!openingReceipt) throw new GovError("missing opening receipt");
+      const snapshot = await this.readCharterOpening(charter, openingReceipt);
+      if (snapshot.title !== plan.title) throw new GovError("opening differs from preview");
+      return {...snapshot.status, submitted:true, openingReceipt};
+    } catch (err) {
+      return {status:"unknown", proposalId:id, submitted:true, openingReceipt,
+        reason:"Opening read-back failed. Keep the receipt and do not resubmit. " + String(err)};
+    }
+  }
+
+  /** Compare the two post-states using an already verified settlement receipt. */
+  async readCharterOpening(charter: ExportedCharter, receipt: SettlementReceipt) {
+    const gid = charter.group.id, id = charterProposalId(charter.charterHash);
+    const [groupRaw, issueRaw] = await Promise.all([
+      this.node.readAtReceipt(core.readProgram(this.c.group, "groupOf", [q(gid)]), receipt),
+      this.node.readAtReceipt(core.readProgram(this.c.issue, "issueOf", [q(id)]), receipt),
+    ]);
+    const group = toGroup(gid, groupRaw), issue = toIssue(id, issueRaw);
+    if (!group || !issue) throw new GovError("missing opening state");
+    verifyCharterSignatures(charter, group.members);
+    const expected = opening(charter, group.members.map(m => m.addr));
+    if (expected.title !== issue.title) throw new GovError("opening electorate or artifact mismatch");
+    return { title: issue.title, status: readCharterIssue(issue, gid, charter.charterHash) };
   }
 
   // --- inbox -----------------------------------------------------------------

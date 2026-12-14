@@ -220,6 +220,19 @@ export class RNode {
     return { genesisHash: pinned, legacy: playground && shard?.genesisHash == null };
   }
 
+  /** Strict post-state read. Never consult the tip or fall back to an unpinned route. */
+  async readAtReceipt(term: string, receipt: SettlementReceipt): Promise<RhoValue> {
+    const { blockHash, genesis } = receipt;
+    if (!receipt.sig || !/^[a-f0-9]{64}$/i.test(blockHash) || !/^[a-f0-9]{64}$/i.test(genesis)
+        || (await this.genesis())?.toLowerCase() !== genesis.toLowerCase())
+      throw new NodeError("Unverified receipt network");
+    const row = await this.post("/api/explore-deploy-by-block-hash",
+      { term, blockHash, usePreStateHash: false }) as {block?: {blockHash?:string}; expr?: unknown[]};
+    if (row?.block?.blockHash !== blockHash || !Array.isArray(row.expr) || row.expr.length !== 1)
+      throw new NodeError("Missing or inconsistent pinned result");
+    return decode(row.expr[0]);
+  }
+
   /** Forget the cached tip — after a write, so the next read sees it. */
   invalidate() { tips.delete(this.base); }
 
