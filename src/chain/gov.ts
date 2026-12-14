@@ -18,7 +18,7 @@ import { proposalId as charterProposalId, encodeCharterTitle,
        } from "./success-charter";
 import { revAddressOf } from "./keys";
 import { looksLike, nameError } from "./people";
-import { RNode, type RhoValue, type Tick } from "./node";
+import { RNode, type RhoValue, type Tick, type SettlementReceipt } from "./node";
 
 export const q = (s: string) => JSON.stringify(String(s));
 
@@ -382,7 +382,7 @@ export const isPending = (g: Group, a: string | null) => !!a && pendingOf(g).inc
 export class Gov {
   readonly node: RNode;
   constructor(public c: Community, private key: () => string | null) {
-    this.node = new RNode(c.node);
+    this.node = new RNode(c.node, c.chain);
   }
 
   // --- plumbing --------------------------------------------------------------
@@ -623,7 +623,7 @@ export class Gov {
    * The Tick.review callback must approve the exact rholang before signing.
    */
   async handoffSuccessCharter(charter: ExportedCharter, onTick?: Tick):
-    Promise<CharterStatus & {submitted:boolean}> {
+    Promise<CharterStatus & {submitted:boolean; openingReceipt?:SettlementReceipt}> {
     if (!onTick?.review) throw new GovError("explicit human review is required to hand off a charter");
     encodeCharterTitle(charter); // full off-chain validation
     const group=await this.group(charter.group.id);
@@ -640,8 +640,10 @@ export class Gov {
     // A real signed, separately confirmed Issue/4 write. We must never
     // automatically retry if submission or post-read has an ambiguous outcome.
     const review = onTick.review;
+    let openingReceipt: SettlementReceipt | undefined;
     const gated: Tick = Object.assign((msg: string) => onTick(msg), {
       signed: onTick.signed,
+      settled: (receipt: SettlementReceipt) => { openingReceipt = receipt; onTick.settled?.(receipt); },
       review: async (term: string) => {
         if (!await review(term)) return false;
         const current = await this.group(charter.group.id);
@@ -656,9 +658,9 @@ export class Gov {
     const after=await this.issue(id);
     if (!after) return {status:"unknown", proposalId:id,
                          reason:"submitted but record not yet visible; do not auto-retry",
-                         submitted:true};
+                         submitted:true, openingReceipt};
     if (after.title!==plan.title) throw new GovError("post-submit CHAIN_CONTENT_HASH_MISMATCH");
-    return {...readCharterIssue(after,charter.group.id,charter.charterHash),submitted:true};
+    return {...readCharterIssue(after,charter.group.id,charter.charterHash),submitted:true, openingReceipt};
   }
 
   // --- inbox -----------------------------------------------------------------
@@ -756,8 +758,8 @@ export class Gov {
    * soon as it exists, so the caller can remember it.
    */
   static async install(nodeUrl: string, key: string, onTick?: (s: string) => void,
-    opts: { resume?: string; onSubmitted?: (sig: string) => void } = {}): Promise<{ inbox: string; group: string; issue: string }> {
-    const node = new RNode(nodeUrl);
+    opts: { resume?: string; onSubmitted?: (sig: string, genesis: string) => void; genesis?: string } = {}): Promise<{ inbox: string; group: string; issue: string }> {
+    const node = new RNode(nodeUrl, opts.genesis);
     const term = forDeploy([core.installInboxProgram(), core.installGroupProgram(), core.installIssueProgram()].join("\n|\n"));
     onTick?.(opts.resume ? "Looking for the community you started earlier…" : "installing Inbox, Group and Issue…");
     if (!opts.resume) await gate(term, onTick);

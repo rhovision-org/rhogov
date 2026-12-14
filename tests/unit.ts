@@ -13,9 +13,12 @@ import {
 import { inviteRows } from "../src/ui/invitations";
 import { inline as mdInline, parse as mdParse, safeHref } from "../src/markdown";
 import { filterPeople, looksLike, nameError, resolvePerson, suggestNames } from "../src/chain/people";
-import { revAddressOf } from "../src/chain/keys";
+import { revAddressOf, signDeployData, signLegacyDeployData } from "../src/chain/keys";
+import genesisDeploy from "./fixtures/rholo-genesis-deploy.json";
+import testnetRelease from "../src/chain/releases/testnet.json";
 import { decryptKeystore, encryptKeystore, ethAddressOf, keystoreFileName, looksLikeKeystore } from "../src/chain/keystore";
-import { decode, NotCarried, RNode, type Tick } from "../src/chain/node";
+import { decode, StillUnknown, RNode, type Tick } from "../src/chain/node";
+import { chainFailure } from "../src/chain/errors";
 import { forgetPending, keepPending, pendingFor, pendingWrites, ReceiptRefused, writeId } from "../src/ui/pending-writes";
 
 // Node has no localStorage. The app's storage helpers tolerate that, but
@@ -33,6 +36,87 @@ const ok = (label: string, cond: boolean, got?: unknown) => {
   console.log(`${cond ? "  ok  " : "  FAIL"} ${label}${cond ? "" : `  got ${JSON.stringify(got)}`}`);
 };
 const eq = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+// Produced by Rholo SignedDeployData::sign at 5a96fe48a with the public test scalar 1.
+{
+  const { data, deployer, genesisHash, signature } = genesisDeploy;
+  const key = "0".repeat(63) + "1";
+  ok("D-1 signing matches the Rust deploy vector",
+    eq(signDeployData(data, key, genesisHash), { deployer, signature }));
+  ok("D-1 signing changes with the genesis for the same shard",
+    signDeployData(data, key, "cd".repeat(32)).signature !== signature);
+
+  const savedFetch = globalThis.fetch;
+  const posts: Record<string, unknown>[] = [];
+  let observed: string | undefined = testnetRelease.genesisBlockHash;
+  let blockZero = testnetRelease.genesisBlockHash;
+  let build: string | undefined;
+  let signed = 0;
+  const beforeSend = () => { signed++; };
+  try {
+    globalThis.fetch = async (input, init) => {
+      const path = new URL(String(input)).pathname;
+      switch (path) {
+        case "/api/status": return Response.json({
+          shardId: testnetRelease.shardId, networkId: testnetRelease.networkId, latestBlockNumber: 5,
+          version: { node: build },
+        });
+        case "/api/v1/shards": return Response.json({ primaryShard: testnetRelease.shardId,
+          shards: [{ shardId: testnetRelease.shardId, genesisHash: observed }] });
+        case "/api/blocks/1": return Response.json([]);
+        case "/api/blocks/0/0": return Response.json([{ blockNumber: 0, blockHash: blockZero }]);
+        case "/api/explore-deploy": return Response.json({ expr: [{ ExprInt: { data: 2_000_000 } }] });
+        case "/api/deploy":
+          posts.push(JSON.parse(String(init?.body)));
+          return Response.json("Success");
+        default: throw new Error(`unhandled test request ${path}`);
+      }
+    };
+    const node = new RNode(testnetRelease.endpoint);
+    await node.submit("Nil", key);
+    ok("testnet deploy signs the committed genesis",
+      posts.length === 1 && posts[0].signature === signDeployData(
+        posts[0].data as typeof data, key, testnetRelease.genesisBlockHash).signature);
+    observed = "01".repeat(32);
+    let rejected = false;
+    try { await node.submit("Nil", key, undefined, beforeSend); } catch (e) { rejected = /expected genesis/.test(String(e)); }
+    ok("testnet reset stops the write before signing and POST", rejected && signed === 0 && posts.length === 1);
+
+    observed = undefined;
+    await node.submit("Nil", key);
+    ok("a missing shard genesis field still uses D-1 signing with block zero",
+      posts.length === 2 && posts[1].signature === signDeployData(
+        posts[1].data as typeof data, key, blockZero).signature);
+
+    const local = new RNode("http://127.0.0.1:40403", blockZero);
+    build = "RChain Node 0.1.0 (bc80abbba42661f0252c04f931e6a4ac58bb6737)";
+    rejected = false;
+    try { await local.submit("Nil", key, undefined, beforeSend); } catch (e) { rejected = /predates genesis-bound/.test(String(e)); }
+    ok("the bundled legacy localnet build refuses before signing and POST", rejected && signed === 0 && posts.length === 2);
+
+    build = "rholo node 0.1.0 (a5259969a7c5673ccdfc5dad97981d0a3607fcf0)";
+    blockZero = "edd277849ea96848f983d854fa8eb92d942fda2e6b9d4937d4827da423a9f8d9";
+    await new RNode("https://playground.rhobot.net").submit("Nil", key);
+    ok("the pinned legacy Playground still uses legacy signing",
+      posts.length === 3 && posts[2].signature === signLegacyDeployData(posts[2].data as typeof data, key).signature);
+    rejected = false;
+    try { await local.submit("Nil", key, undefined, beforeSend); } catch (e) { rejected = /predates genesis-bound/.test(String(e)); }
+    ok("the same build at a different endpoint cannot use legacy signing", rejected && signed === 0 && posts.length === 3);
+  } finally { globalThis.fetch = savedFetch; }
+}
+
+
+// A failed read has three different meanings, and the card must not turn a
+// temporary refusal into a lost community (rhogov#122). The first case is the
+// playground's verbatim 503 body.
+ok("a throttled node is busy, not a missing contract", chainFailure("resource state throttled: headroom below the throttle floor (528 MiB available); new deploy and explore work is refused while the node is throttled") === "busy");
+ok("a critical node is busy", chainFailure("resource state critical: headroom below the critical floor (210 MiB available)") === "busy");
+ok("an unavailable node is busy", chainFailure("resource state unavailable: resource facts are unreadable") === "busy");
+ok("a bare HTTP 503 is busy", chainFailure("HTTP 503") === "busy");
+ok("a short throttled body is busy", chainFailure("throttled") === "busy");
+ok("a refusal that mentions the network is still busy", chainFailure("resource state throttled on network playground: headroom below the throttle floor") === "busy");
+ok("a node that never answered is unreachable", chainFailure("Can't reach the node at https://playground.rhobot.net (Failed to fetch)") === "unreachable");
+ok("a missing contract stays a contract failure", chainFailure("unexpected answer: nothing readable") === "contracts");
 
 // RhoExpr: both the C38 `data` envelope and the older bare form.
 ok("decode envelope int", decode({ ExprInt: { data: 42 } }) === 42);
@@ -206,18 +290,58 @@ ok("vote counts: one per person per option, unknown options ignored",
   setActive(null);
 }
 
-// A reasonless refusal that was not carried is safe to retry (#63).
+// A timeout is not terminal. Only finality on the original chain clears a receipt.
 {
-  let caught: unknown;
+  const originalFetch = globalThis.fetch;
+  const originalNow = Date.now;
+  const originalTimeout = globalThis.setTimeout;
+  let now = 0;
+  let reads = 0;
+  const genesis = "22".repeat(32);
+  const blockHash = "11".repeat(32);
+  const node = new RNode("http://offline", genesis);
+  try {
+    Date.now = () => now;
+    globalThis.setTimeout = ((fn: () => void, delay = 0) => {
+      now += delay;
+      queueMicrotask(fn);
+      return 0;
+    }) as unknown as typeof setTimeout;
+    globalThis.fetch = async () => { reads++; return new Response("unavailable", { status: 503 }); };
+    let caught: unknown;
+    try { await node.outcome("sig", { timeoutMs: 120_000, unconfirmed: true }); }
+    catch (e) { caught = e; }
+    ok("all settlement reads unavailable keeps the original signature pending",
+      reads > 0 && caught instanceof StillUnknown && caught.sig === "sig" && /Don't repeat/.test(caught.message));
 
-  // This zero-timeout offline check pins the NotCarried message/contract only; the
-  // network path into this branch is covered separately by the browser scenarios.
-  try { await new RNode("http://offline").outcome("sig", { timeoutMs: 0, unconfirmed: true }); }
-  catch (e) { caught = e; }
-
-  ok("not-carried outcome says retry is safe",
-    caught instanceof NotCarried && /safe to try again/i.test(caught.message) && /nothing was charged/i.test(caught.message),
-    caught instanceof Error ? caught.message : caught);
+    let row = { deployId: "sig", stage: "includedUnfinalized", finalized: false, blockHash, settlementConfirmed: false };
+    let executionReads = 0;
+    globalThis.fetch = async (input) => {
+      const path = new URL(String(input)).pathname;
+      if (path === "/api/v1/deploy-settlement/sig") return Response.json(row);
+      if (path === "/api/blocks/0/0") return Response.json([{ blockNumber: 0, blockHash: genesis }]);
+      if (path === "/api/v1/deploy-status/sig") {
+        executionReads++;
+        return Response.json({ ProcessedWithSuccess: { deployResult: [{ ExprInt: { data: 7 } }], block: { blockHash } } });
+      }
+      throw new Error(`unhandled test request ${path}`);
+    };
+    ok("inclusion alone does not clear pending status", await node.deployStatus("sig") === "waiting");
+    caught = undefined;
+    try { await node.outcome("sig", { timeoutMs: 900 }); } catch (e) { caught = e; }
+    ok("inclusion does not return execution results before finality", caught instanceof StillUnknown && executionReads === 0);
+    row = { ...row, stage: "finalizedSuccess", finalized: true, settlementConfirmed: true };
+    const outcome = await node.outcome("sig", { timeoutMs: 900 });
+    ok("a finalized receipt reads the result from the same block", eq(outcome, [7]) && executionReads === 1);
+    let refused = false;
+    try { await new RNode("http://offline", "33".repeat(32)).deployStatus("sig"); }
+    catch (e) { refused = e instanceof StillUnknown; }
+    ok("a terminal result on another genesis cannot clear the original receipt", refused);
+  } finally {
+    globalThis.fetch = originalFetch;
+    Date.now = originalNow;
+    globalThis.setTimeout = originalTimeout;
+  }
 }
 
 // The same write cannot be started twice while the first is still in flight (#63).
