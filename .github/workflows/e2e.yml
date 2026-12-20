@@ -44,14 +44,19 @@ jobs:
           grep -Fxq 'revision=f2806bdd028259135a90d52fc80eda35b7446709' "$fixture"
           sed -i 's/^revision=f2806bdd028259135a90d52fc80eda35b7446709$/revision=42c31d76a58405c2795406cac1f9268ea7a818ec/' "$fixture"
           grep -Fxq 'revision=42c31d76a58405c2795406cac1f9268ea7a818ec' "$fixture"
-      - uses: actions/cache@v4
-        id: rnode-cache
-        with:
-          path: ~/.cache/quantum-os/rhogov-rnode
-          key: rhogov-rnode-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('quantum-os/scripts/localnet/build-rhogov-node.sh') }}
-      - name: Install Rholo build dependencies
-        if: steps.rnode-cache.outputs.cache-hit != 'true'
-        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends protobuf-compiler libprotobuf-dev
+      - name: Verify the exact static Testnet candidate from Rholo CI
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/rnode.zip"
+          binary="$RUNNER_TEMP/rnode"
+          gh api repos/rhovision-org/rholo/actions/artifacts/17342246405/zip > "$archive"
+          echo "634c60c5dbdc22f8bc8e5665d4aaa8201be3a3c95e3358e7ffbbcb54e91e706d  $archive" | sha256sum -c -
+          unzip -p "$archive" rnode > "$binary"
+          echo "69186efa6b0d5e485a70620711775d40211d56f4347ab54b9bf9d40f443ce674  $binary" | sha256sum -c -
+          chmod 755 "$binary"
+          echo "RNODE=$binary" >> "$GITHUB_ENV"
       - name: Build or verify pinned Rholo
         run: bash quantum-os/scripts/localnet/build-rhogov-node.sh
       - name: Start a local node
