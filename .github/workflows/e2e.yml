@@ -74,15 +74,15 @@ jobs:
           done
           cat rnode.log; exit 1
       - run: npm run build
-      - name: Verify and serve the published RhoGov Pages build from run 50571945460
+      - name: Verify and serve the published RhoGov Pages build from run 50575371882
         if: inputs.target == 'localnet-release'
         run: |
           set -euo pipefail
           mkdir published
           curl -fsSL https://rhovision-org.github.io/rhogov/ -o published/index.html
           curl -fsSL https://rhovision-org.github.io/rhogov/version.json -o published/version.json
-          echo "69bfbbd4a91109081f231e5482a8b280e7ccae254fad51c036050b977efeb2c5  published/index.html" | sha256sum -c -
-          jq -e '.build == "28621a5"' published/version.json
+          echo "561f735cc6980ef4cef7d9b263fa0606809ecfd25ce1e4ae151cc47c157c1fb9  published/index.html" | sha256sum -c -
+          jq -e '.build == "932ffae"' published/version.json
       - run: node --import tsx tests/council-sealed-chain.ts
       - run: npm run test:chain -- --node http://127.0.0.1:40403
         if: inputs.target != 'localnet-release'
@@ -107,7 +107,7 @@ jobs:
           test "$("$RHOGOV_RNODE_BINARY" --version)" = 'rnode 0.1.0 (42c31d76a58405c2795406cac1f9268ea7a818ec)'
           node_status="$(curl -fsS "$RHOGOV_NODE/api/v1/status")"
           genesis="$(curl -fsS "$RHOGOV_NODE/api/blocks/0/0" | jq -er '.[] | select(.blockNumber == 0) | .blockHash')"
-          jq -n --arg frontendSourceSha "28621a5bf8d2a85e09ee65a8c3e489b2a4c7ade7" \
+          jq -n --arg frontendSourceSha "932ffae7289d3ac33571d780d12ed86e156220ff" \
             --arg frontendSha256 "$(sha256sum published/index.html | cut -d ' ' -f1)" \
             --arg nodeSourceSha '42c31d76a58405c2795406cac1f9268ea7a818ec' \
             --arg nodeBinarySha256 "$(sha256sum "$RHOGOV_RNODE_BINARY" | cut -d ' ' -f1)" \
