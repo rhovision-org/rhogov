@@ -37,6 +37,13 @@ jobs:
         with: { node-version: 22, cache: npm }
       - run: npm ci
       - run: npx playwright install --with-deps chromium
+      - name: Pin the genesis-preserving Testnet candidate before computing the cache key
+        run: |
+          set -euo pipefail
+          fixture=quantum-os/scripts/localnet/build-rhogov-node.sh
+          grep -Fxq 'revision=f2806bdd028259135a90d52fc80eda35b7446709' "$fixture"
+          sed -i 's/^revision=f2806bdd028259135a90d52fc80eda35b7446709$/revision=42c31d76a58405c2795406cac1f9268ea7a818ec/' "$fixture"
+          grep -Fxq 'revision=42c31d76a58405c2795406cac1f9268ea7a818ec' "$fixture"
       - uses: actions/cache@v4
         id: rnode-cache
         with:
@@ -83,12 +90,12 @@ jobs:
           export RHOGOV_RNODE_BINARY="$(bash quantum-os/scripts/localnet/build-rhogov-node.sh)"
           export RHOGOV_RELEASE_CANDIDATE="$RUNNER_TEMP/release-candidate.json"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$("$RHOGOV_RNODE_BINARY" --version)" = 'rnode 0.1.0 (2f762a949f612030a23e837ea4627927fe0e5173)'
+          test "$("$RHOGOV_RNODE_BINARY" --version)" = 'rnode 0.1.0 (42c31d76a58405c2795406cac1f9268ea7a818ec)'
           node_status="$(curl -fsS "$RHOGOV_NODE/api/v1/status")"
           genesis="$(curl -fsS "$RHOGOV_NODE/api/blocks/0/0" | jq -er '.[] | select(.blockNumber == 0) | .blockHash')"
           jq -n --arg frontendSourceSha "$GITHUB_SHA" \
             --arg frontendSha256 "$(sha256sum dist/index.html | cut -d ' ' -f1)" \
-            --arg nodeSourceSha '2f762a949f612030a23e837ea4627927fe0e5173' \
+            --arg nodeSourceSha '42c31d76a58405c2795406cac1f9268ea7a818ec' \
             --arg nodeBinarySha256 "$(sha256sum "$RHOGOV_RNODE_BINARY" | cut -d ' ' -f1)" \
             --argjson status "$node_status" --arg genesisBlockHash "$genesis" \
             '{frontendSourceSha:$frontendSourceSha,frontendSha256:$frontendSha256,nodeSourceSha:$nodeSourceSha,nodeBinarySha256:$nodeBinarySha256,networkId:$status.networkId,shardId:$status.shardId,genesisBlockHash:$genesisBlockHash}' > "$RHOGOV_RELEASE_CANDIDATE"
