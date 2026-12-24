@@ -58,6 +58,12 @@ function StorageBanner() {
   );
 }
 
+// rhogov is experimental: on screen everywhere, on phones too, so nobody mistakes it
+// for finished software. The title says what that means for the person using it.
+function Experimental() {
+  return <span class="experimental" title="rhogov is experimental software on a test network: features change, and a network reset can clear a community's records. Don't rely on it for decisions you can't afford to lose.">Experimental</span>;
+}
+
 function App() {
   const ready = !!myAddr.value && !!active.value && chainChecked.value && !chainReset.value;
   // Which chain the node serves: on arrival, on switching networks, and about once
@@ -74,7 +80,7 @@ function App() {
   return (
     <div class="app">
       <nav class="side">
-        <div class="brand"><img src={logo} alt="rhogov" /></div>
+        <div class="brand"><img src={logo} alt="rhogov" /><Experimental /></div>
         {ready && <a class="side-community" href="#/community" title={`${active.value!.name}: invite people, switch communities`}>{active.value!.name}</a>}
         {ready && <div class="nav">{NAV.map(([p, icon, label]) => <a href={`#${p}`} class={on(p) ? "on" : ""}><span aria-hidden="true">{icon}</span> {label}{p === "/inbox" && (waitingCount.value ?? 0) > 0 && <span class="count" aria-label={`${waitingCount.value} new`}>{waitingCount.value}</span>}</a>)}</div>}
         <Help />
@@ -85,6 +91,8 @@ function App() {
         <UpdateBanner />
         <StorageBanner />
         {/* On phones the side bar is a tab bar with no room for the community, so it heads the page. */}
+        {/* The side bar's brand (and its tag) is hidden on phones, so the tag heads the page there. */}
+        <div class="experimental-bar"><Experimental /></div>
         {ready && <a class="community-bar" href="#/community">{active.value!.name}</a>}
         <Page />
       </main>
