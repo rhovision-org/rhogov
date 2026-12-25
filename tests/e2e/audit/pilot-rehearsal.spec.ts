@@ -1,15 +1,36 @@
-// Pilot rehearsal (#116): an organizer opens one real decision, then newcomers on a
-// phone follow only the invite link and what the screen tells them. Each newcomer's
-// time runs from opening the invite to a ballot recorded; #116's target is a valid
-// ballot within five minutes with no individual help. Red by design while newcomers
-// who join after a vote opens wait for its opener to add them (the roll, #6).
+// Pilot rehearsal (#116): an organizer opens one decision, then newcomers on a phone
+// follow only the invite link and what the screen tells them.
+//
+// This is a rehearsal with scripted browsers on a local node. It is NOT the #116
+// acceptance, which is 7 of 10 consenting real newcomers on the Playground.
+//
+// The unassisted path counts only what #116 counts: a ballot recorded within five
+// minutes of opening the invite, with no help from anyone. "Recorded" is confirmed
+// independently, from a fresh read of the vote by an observer who is not its opener
+// (the opener's visit would add people to the roll, which is help), not from the
+// newcomer's screen settling. Each attempt gets one outcome from #116's list:
+//   completed    ballot confirmed within the deadline, unassisted
+//   interrupted  a step the newcomer can't pass alone, or the deadline passed (reason kept)
+//   unknown      the attempt failed in a way the script didn't anticipate
+// "confused" and "withdrawn" need a person to observe, so a script never reports them.
+// A separate organizer diagnostic then helps whoever was interrupted, and those
+// ballots are recorded as "assisted"; they never count toward the unassisted result.
+//
+// Red by design while newcomers who join after a vote opens wait for its opener to add
+// them to the roll (#6). It turns green when every unassisted attempt completes.
 //   RHOGOV_AUDIT=1 npx playwright test audit/pilot-rehearsal
-// Screenshots go to test-results/pilot (PILOT_SHOTS); the timeline is printed.
+// Screenshots go to test-results/pilot (PILOT_SHOTS); the per-attempt record is printed.
 import { expect, devices, type Browser, type Page } from "@playwright/test";
 import { test } from "../fixtures";
 import { APP, installExploreRouting, explore, onboard, open, person, settle, startCommunity } from "../helpers";
 
 const SHOTS = process.env.PILOT_SHOTS ?? "test-results/pilot";
+const DEADLINE_MS = 5 * 60_000;
+const NEWCOMERS = ["Nia", "Omar", "Pita", "Quinn"];
+const OPTION = "Live walkthrough";
+
+type Outcome = "completed" | "interrupted" | "unknown" | "assisted";
+interface Attempt { who: string; outcome: Outcome; seconds: number | null; detail: string; }
 
 async function phone(browser: Browser, name: string): Promise<Page> {
   const { defaultBrowserType: _, ...pixel } = devices["Pixel 7"];
@@ -20,11 +41,18 @@ async function phone(browser: Browser, name: string): Promise<Page> {
   return page;
 }
 
-const log: string[] = [];
-const blocked: string[] = [];
-const note = (s: string) => { log.push(s); console.log("PILOT " + s); };
+/** A fresh read of the vote by someone else: how many ballots the chain holds. */
+async function ballotsOnChain(org: Page, issueHash: string): Promise<number> {
+  await open(org, issueHash);
+  const line = org.getByText(/\d+ of \d+ voted/).first();
+  await expect(line).toBeVisible();
+  return Number(/(\d+) of/.exec(await line.innerText())![1]);
+}
 
-test("pilot rehearsal: newcomers on a phone, invite to ballot", async ({ browser }) => {
+const idle = (p: Page, timeout: number) =>
+  p.waitForFunction(() => !document.querySelector(".toast .spinner"), null, { timeout });
+
+test("pilot rehearsal: newcomers on a phone, invite to a recorded ballot", async ({ browser }) => {
   const org = await person(browser, "Alice");
   await onboard(org, "Alice");
   const invite = await startCommunity(org, `Pilot ${Date.now()}`);
@@ -36,89 +64,102 @@ test("pilot rehearsal: newcomers on a phone, invite to ballot", async ({ browser
   await settle(org);
   await org.getByRole("button", { name: "＋ New vote" }).click();
   await org.getByPlaceholder("e.g. Which venue for the spring meetup?").fill("Which format for the next RhoGov intro demo?");
-  await org.getByPlaceholder("Option 1").fill("Live walkthrough");
+  await org.getByPlaceholder("Option 1").fill(OPTION);
   await org.getByPlaceholder("Option 2").fill("Recorded video");
   await org.getByRole("button", { name: "Open vote" }).click();
   await settle(org);
   const issueHash = await org.evaluate(() => location.hash);
-  note(`vote ${issueHash}`);
   await open(org, "#/");
+  // The observer reads ballots; not the opener, and never a member, so a read changes nothing.
+  const observer = await person(browser, "Bob");
+  await onboard(observer, "Bob", invite);
+  await settle(observer);
 
+  const attempts: Attempt[] = [];
   const pages: Record<string, Page> = {};
-  for (const who of ["Nia", "Omar", "Pita", "Quinn"]) {
-    if (who === "Quinn") {
-      // The organizer looks at the vote: the three are added; then Nia votes.
-      await open(org, issueHash);
-      await expect(org.getByText("Adding 3 new members to the vote")).toBeVisible({ timeout: 60_000 });
-      await settle(org);
-      note("organizer visit added the three");
-      const nia = pages.Nia;
-      await open(nia, issueHash);
-      await nia.locator("label.choice", { hasText: "Live walkthrough" }).click();
-      await nia.getByRole("button", { name: "Vote", exact: true }).click();
-      await settle(nia);
-      note("Nia voted after the organizer's visit");
-    }
+
+  // --- Unassisted: nobody else acts while a newcomer is trying. ---
+  for (const who of NEWCOMERS) {
     const p = await phone(browser, who);
     pages[who] = p;
-    const t0 = Date.now();
-    const at = (step: string) => note(`${who} ${((Date.now() - t0) / 1000).toFixed(0)}s ${step}`);
     let n = 0;
-    const shot = async (s: string) => p.screenshot({ path: `${SHOTS}/${who}-${String(++n).padStart(2, "0")}-${s}.png`, fullPage: true });
-
-    await p.goto(APP + invite.slice(invite.indexOf("#")));
-    await shot("invite");
-    await p.getByRole("button", { name: "Get started" }).click();
-    await p.getByPlaceholder("e.g. Ada").fill(who);
-    await shot("identity");
-    await p.getByRole("button", { name: "Continue" }).click(); // new key is the default
-    at("key made");
-    await shot("after-key");
-    // What does the newcomer see now, and where is the faucet?
-    const get = p.getByRole("button", { name: "Get test REV" }).first();
-    await expect(get).toBeVisible();
-    await get.click();
-    at("faucet asked");
-    await shot("faucet");
-    await settle(p);
-    await shot("after-faucet");
-    await expect(p.getByText("Your balance: 0 REV")).toHaveCount(0, { timeout: 180_000 });
-    at("REV landed");
-    note(`${who} sees: ${(await p.locator("main").innerText()).replace(/\s+/g, " ").slice(0, 600)}`);
-    // Follow the screen to the group.
-    await p.goto(APP + "#/groups");
-    await shot("groups");
-    await p.getByText("Intro demo").first().click();
-    await shot("group");
-    const join = p.getByRole("button", { name: "Join group" });
-    await expect(join).toBeEnabled({ timeout: 180_000 });
-    at("join enabled");
-    await join.click();
-    await settle(p);
-    at("joined");
-    await shot("joined");
-    await p.goto(APP + issueHash);
-    await p.reload();
-    await expect(p.getByText("Reading the chain")).toHaveCount(0, { timeout: 120_000 });
-    await p.waitForTimeout(2000);
-    await shot("vote");
-    note(`${who} vote page: ${(await p.locator("main").innerText()).replace(/\s+/g, " ").slice(0, 600)}`);
-    const choice = p.locator("label.choice", { hasText: "Live walkthrough" });
-    if (await choice.count() === 0 || !(await p.getByRole("button", { name: "Vote", exact: true }).isVisible())) {
-      at("CANNOT VOTE without help");
-      blocked.push(`${who}: ${(await p.locator(".callout.warn").last().innerText().catch(() => "")).trim()}`);
-      continue;
+    const shot = (s: string) => p.screenshot({ path: `${SHOTS}/${who}-${String(++n).padStart(2, "0")}-${s}.png` });
+    const t0 = Date.now();
+    const left = () => Math.max(1, DEADLINE_MS - (Date.now() - t0));
+    const steps: string[] = [];
+    const at = (s: string) => steps.push(`${((Date.now() - t0) / 1000).toFixed(0)}s ${s}`);
+    const record = (outcome: Outcome, detail: string, seconds: number | null = null) =>
+      attempts.push({ who, outcome, seconds, detail: `${detail} [${steps.join("; ")}]` });
+    try {
+      await p.goto(APP + invite.slice(invite.indexOf("#")));
+      await shot("invite");
+      await p.getByRole("button", { name: "Get started" }).click({ timeout: left() });
+      await p.getByPlaceholder("e.g. Ada").fill(who, { timeout: left() });
+      await p.getByRole("button", { name: "Continue" }).click({ timeout: left() }); // a new key is the default
+      at("key made");
+      await p.getByRole("button", { name: "Get test REV" }).first().click({ timeout: left() });
+      at("test REV asked");
+      await expect(p.getByText("Your balance: 0 REV")).toHaveCount(0, { timeout: left() });
+      at("test REV landed");
+      await shot("funded");
+      await p.goto(APP + "#/groups");
+      await p.getByText("Intro demo").first().click({ timeout: left() });
+      await p.getByRole("button", { name: "Join group" }).click({ timeout: left() });
+      await idle(p, left());
+      at("joined");
+      await p.goto(APP + issueHash);
+      await p.reload();
+      await expect(p.getByText("Reading the chain")).toHaveCount(0, { timeout: left() });
+      await shot("vote");
+      const choice = p.locator("label.choice", { hasText: OPTION });
+      if (!(await choice.isVisible())) {
+        record("interrupted", (await p.locator(".callout.warn").last().innerText().catch(() => "no ballot shown")).trim());
+        continue;
+      }
+      const before = await ballotsOnChain(observer, issueHash);
+      await choice.click({ timeout: left() });
+      await p.getByRole("button", { name: "Vote", exact: true }).click({ timeout: left() });
+      await idle(p, left());
+      at("ballot sent");
+      const after = await ballotsOnChain(observer, issueHash);
+      const seconds = (Date.now() - t0) / 1000;
+      if (after !== before + 1) record("unknown", `the observer's read shows ${after} ballots, expected ${before + 1}`, seconds);
+      else if (seconds * 1000 > DEADLINE_MS) record("interrupted", "ballot recorded after the five-minute deadline", seconds);
+      else record("completed", "ballot confirmed by the observer's read", seconds);
+    } catch (e) {
+      const late = Date.now() - t0 >= DEADLINE_MS;
+      record(late ? "interrupted" : "unknown", late ? "five-minute deadline passed" : String(e).split("\n")[0]);
     }
-    await choice.click();
-    await p.getByRole("button", { name: "Vote", exact: true }).click();
-    await settle(p);
-    at("ballot recorded");
-    await shot("voted");
   }
-  await open(org, issueHash);
-  await org.waitForTimeout(20_000);
-  note(`organizer sees after Quinn: ${(await org.locator("main").innerText()).replace(/\s+/g, " ").slice(0, 900)}`);
-  await org.screenshot({ path: `${SHOTS}/organizer-end.png`, fullPage: true });
-  console.log(log.join("\n"));
-  expect(blocked, "newcomers who could not vote unassisted").toEqual([]);
+
+  // --- Organizer diagnostic: help whoever was interrupted. Never counts as unassisted. ---
+  const stuck = attempts.filter((a) => a.outcome === "interrupted");
+  if (stuck.length) {
+    await open(org, issueHash);
+    const add = org.getByRole("button", { name: /^Add \d+ new members? to the vote$/ });
+    // Before any ballot the opener's visit adds them by itself; after one it takes a press.
+    const auto = org.getByText(/^Adding .* to the vote$/);
+    await expect(auto.or(add).first()).toBeVisible();
+    if (await add.isVisible() && !(await auto.isVisible())) { org.once("dialog", (d) => d.accept()); await add.click(); }
+    await settle(org);
+    for (const a of stuck) {
+      const p = pages[a.who];
+      await open(p, issueHash);
+      const choice = p.locator("label.choice", { hasText: OPTION });
+      if (!(await choice.waitFor({ timeout: 60_000 }).then(() => true, () => false))) { console.log(`PILOT ${a.who}: still no ballot after the organizer's help`); continue; }
+      const before = await ballotsOnChain(observer, issueHash);
+      await choice.click();
+      await p.getByRole("button", { name: "Vote", exact: true }).click();
+      await settle(p);
+      if (await ballotsOnChain(observer, issueHash) === before + 1)
+        attempts.push({ who: a.who, outcome: "assisted", seconds: null, detail: "voted after the organizer added them to the roll" });
+    }
+  }
+
+  for (const a of attempts) console.log(`PILOT ${a.who}: ${a.outcome}${a.seconds !== null ? ` in ${a.seconds.toFixed(0)}s` : ""} — ${a.detail}`);
+  const unassisted = attempts.filter((a) => a.outcome !== "assisted");
+  const completed = unassisted.filter((a) => a.outcome === "completed").length;
+  console.log(`PILOT unassisted: ${completed} of ${NEWCOMERS.length} completed within five minutes (rehearsal, not #116 acceptance)`);
+  expect(unassisted.filter((a) => a.outcome !== "completed").map((a) => `${a.who}: ${a.outcome} — ${a.detail}`),
+    "every unassisted attempt ends in a confirmed ballot within five minutes").toEqual([]);
 });

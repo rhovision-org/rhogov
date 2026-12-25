@@ -52,9 +52,14 @@ test("the roll follows the group until the first ballot", async ({ browser }) =>
   await expect(alice.getByText("0 of 2 voted")).toBeVisible();
 
   await open(bob, issueHash);
+  // Before a ballot the node has weighed nothing for Bob: no "weighs 0".
+  await expect(bob.getByText("When you vote, your ballot counts")).toBeVisible();
+  await expect(bob.getByText("Your ballot weighs")).toHaveCount(0);
   await bob.locator("label.choice", { hasText: "Jingle Bells" }).click();
   await bob.getByRole("button", { name: "Vote", exact: true }).click();
   await settle(bob);
+  await open(bob, issueHash);
+  await expect(bob.getByText("Your ballot weighs 1")).toBeVisible();
 
   // Carol joins after the first ballot: now it waits for Alice's press.
   const carol = await person(browser, "Carol");
