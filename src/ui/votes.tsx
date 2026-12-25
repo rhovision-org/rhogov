@@ -385,7 +385,9 @@ function IssueView({ i, g, out, about, wiki }: { i: Issue; g: Group; out: Outcom
           <h2>{i.status === "open" ? (me && i.ballots[me] ? "Your vote (you can change it)" : "Cast your vote") : "Ballot"}</h2>
           {i.status === "open" && onRoll && (
             <p class="small muted">
-              Your ballot weighs <b>{out.weights[me] ?? 0}</b>
+              {/* The node weighs ballots that were cast (resolveWeights over the voters), so
+                  someone who hasn't voted has no weight to show yet: not a weight of 0. */}
+              {me && i.ballots[me] ? <>Your ballot weighs <b>{out.weights[me] ?? 0}</b></> : "When you vote, your ballot counts"}
               {out.trustActive
                 ? " — one for you, plus the trust this group gives you, plus anyone who handed you their vote."
                 : " — one each, for now. The first time anyone rates another member, the group switches to weighing each vote by its trust."}
