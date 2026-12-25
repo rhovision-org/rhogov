@@ -68,6 +68,10 @@ export function councilsOf(groups: Group[]): Council[] {
   }));
 }
 
+/** Everyone in a council: its own group and each of its stakeholder groups. */
+export const councilMembers = (council: Group, groups: Group[]) =>
+  [council, ...groups.filter((c) => isChamberOf(council.id, c.id))].flatMap((g) => g.members);
+
 // --- chamber power -----------------------------------------------------------
 
 /** "<chamberId>=<n>" ballot entries → {chamberId: n}. Malformed entries are ignored. */

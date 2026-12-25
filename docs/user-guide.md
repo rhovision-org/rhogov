@@ -220,6 +220,12 @@ opener when people are waiting. You can change your vote any time until voting
 closes. Anyone can **suggest another option** while
 it's open.
 
+**Votes from outside the group.** The chain lets anyone open a vote under a
+group's name and choose who may vote in it. rhogov lists those separately, under
+**Opened by people who aren't members**, says so on the vote's page, and doesn't
+count them among the group's votes or ask you to vote in them. A vote opened by
+a member who has since left the group is listed there too.
+
 **Results.** The **Standing so far** panel shows each option's support and the
 current leader. The node itself does the counting: nobody (not the person who
 opened the vote, not this app) tallies votes by hand. Open **Who voted, and with
@@ -259,6 +265,8 @@ How it works:
   on.
 - **Voting yourself always wins.** Your own ballot replaces your delegation for
   that vote.
+- **Only members can hand a vote over.** A delegation from someone who isn't in
+  the group adds nothing.
 - A delegation that loops back on itself is ignored, and those votes aren't
   counted.
 

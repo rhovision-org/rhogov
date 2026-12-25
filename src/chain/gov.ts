@@ -484,6 +484,13 @@ export const NAMES_GID = "~names";
 export const ASKS_PREFIX = "~asks:";
 export const asksId = (gid: string) => ASKS_PREFIX + gid;
 
+/**
+ * Whether a vote was opened by someone in the group. The Issue contract lets any
+ * key open one under any group's id, so the opener is what makes it the group's.
+ * It compares with today's members: an opener who has since left reads as outside.
+ */
+export const openedInside = (i: Issue, members: { addr: string }[]) => members.some((m) => m.addr === i.by);
+
 /** Asked to join and not yet let in: not a member, and (invite-only) not yet invited. */
 export const pendingOf = (g: Group) => g.asked.filter((a) => !isMemberOf(g, a) && !g.invited.includes(a));
 /** Whether this person is waiting on an admin of `g`. */

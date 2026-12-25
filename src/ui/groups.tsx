@@ -1,10 +1,10 @@
 // groups.tsx — the groups directory and a group's page (members, trust, delegation, votes).
 import { useState } from "preact/hooks";
-import { type Community, type Group, type Issue, type Standing, asksId, isMemberOf, isPending, makeId, membershipStatus, pendingOf, q, qSet } from "../chain/gov";
+import { type Community, type Group, type Issue, type Standing, asksId, isMemberOf, isPending, makeId, membershipStatus, openedInside, pendingOf, q, qSet } from "../chain/gov";
 import { chainReset, displayName, forgetMembership, gov, learnGroups, learnNames, liveGenesis, myAddr, nodeBase } from "../state";
 import { resolveBrowserCharterPin, type BrowserCharterScope } from "../chain/charter-v2-browser.js";
 import { Addr, Info, Loading, Modal, PLAIN, PersonField, Trust, act, go, href, nameOf, route, useAsync, usePeopleFilter } from "./kit";
-import { IssueCard, NewIssueModal } from "./votes";
+import { IssueCard, NewIssueModal, OutsideVotes } from "./votes";
 import { CharterHandoffModal } from "./charter-handoff";
 import { COUNCIL_PREFIX, isAuxIssue } from "../chain/council";
 
@@ -141,7 +141,7 @@ export function GroupScreen({ gid, tab = "votes" }: { gid: string; tab?: string 
             {!member && <JoinButton g={g} />}
           </div>
           <div class="tabs" role="tablist">
-            {[["votes", `Votes (${issues.length})`], ["members", "Members"], ["about", "About"]].map(([k, l]) => (
+            {[["votes", `Votes (${issues.filter((i) => openedInside(i, g.members)).length})`], ["members", "Members"], ["about", "About"]].map(([k, l]) => (
               <button role="tab" class={tab === k ? "on" : ""} onClick={() => setTab(k)}>{l}</button>
             ))}
           </div>
@@ -207,8 +207,10 @@ function Votes({ g, issues, member }: { g: Group; issues: Issue[]; member: boole
       issueUri:G.c.issue,groupId:g.id,wallet};
   };
   const canPublish = admin && !!resolveBrowserCharterPin(publicationScope());
-  const open = issues.filter((i) => i.status !== "closed").reverse();
-  const closed = issues.filter((i) => i.status === "closed").reverse();
+  const own = issues.filter((i) => openedInside(i, g.members));
+  const outside = issues.filter((i) => !openedInside(i, g.members)).reverse();
+  const open = own.filter((i) => i.status !== "closed").reverse();
+  const closed = own.filter((i) => i.status === "closed").reverse();
   return (
     <div class="stack">
       <div class="row between">
@@ -218,9 +220,10 @@ function Votes({ g, issues, member }: { g: Group; issues: Issue[]; member: boole
           {member && <button class="primary" onClick={() => setCreating(true)}>＋ New vote</button>}
         </div>
       </div>
-      {!issues.length && <div class="card soft empty">No votes yet.{member ? " Start one with “New vote”." : ""}</div>}
+      {!own.length && <div class="card soft empty">No votes yet.{member ? " Start one with “New vote”." : ""}</div>}
       {open.map((i) => <IssueCard i={i} g={g} />)}
       {closed.length > 0 && <><h3 class="section">Closed</h3>{closed.map((i) => <IssueCard i={i} g={g} />)}</>}
+      <OutsideVotes issues={outside} g={g} />
       {creating && <NewIssueModal g={g} onClose={() => setCreating(false)} />}
       {admin && charter === target && <CharterHandoffModal key={target}
         groupId={g.id} groupName={g.name} current={current}

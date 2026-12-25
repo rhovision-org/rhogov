@@ -3,7 +3,7 @@
 import { useState } from "preact/hooks";
 import {
   type ChamberResult, type Council, type PhaseId, PHASES, STAKEHOLDERS, approvalShare, argsIssueId, chamberBallots,
-  chamberId, chamberPower, combine, councilsOf, decodeArg, encodeArg, estimateBallot, isAuxIssue, parseEstimate, weightsIssueId,
+  chamberId, chamberPower, combine, councilMembers, councilsOf, decodeArg, encodeArg, estimateBallot, isAuxIssue, parseEstimate, weightsIssueId,
   approvals,
 } from "../chain/council";
 import { phaseOf } from "../chain/gates";
@@ -11,11 +11,11 @@ import {
   type Built, type CouncilCharter, type CouncilSpec, type Definition, type Placement, RHOLO_TEMPLATE, VOLUNTARY_CHARTER, checkDefinition, councilIdOf, definitionIssueId,
   exportDefinition, groupCalls, issueCalls, laterUnder, readPlacement, sourceOf,
 } from "../chain/definition";
-import { Gov, type Group, type Issue, asksId, isMemberOf, isPending, makeId, pendingOf, q, qList, qSet } from "../chain/gov";
+import { Gov, type Group, type Issue, asksId, isMemberOf, isPending, makeId, openedInside, pendingOf, q, qList, qSet } from "../chain/gov";
 import { displayName, gov, learnListed, myAddr } from "../state";
 import { ApproveModal, DeclineInvitation, DelegateModal, learnFrom, useV4 } from "./groups";
 import { Addr, Info, Loading, Modal, PersonField, act, go, href, nameOf, useAsync, usePeopleFilter } from "./kit";
-import { Ballot } from "./votes";
+import { Ballot, OutsideNote, OutsideVotes } from "./votes";
 import { Markdown } from "./markdown";
 import { WikiImport, WikiIssuePanel } from "./fedwiki";
 import { wikiIssueId, wikiOpenCall, readWikiAttachment, saveWikiSnapshot, wikiProposalDefaults, type ImportedWiki } from "../fedwiki-io";
@@ -34,6 +34,8 @@ const pct = (x: number) => `${Math.round(x * 100)}%`;
 interface CouncilData extends Council {
   weights: Issue | null;
   decisions: Issue[];
+  /** Opened under the council's id by someone who isn't in it. */
+  outside: Issue[];
   participants: string[];
   /** Where it sits in a structure loaded from a definition; null for a council made with the New council form. */
   placement: Placement | null;
@@ -64,11 +66,13 @@ async function loadCouncil(cid: string): Promise<CouncilData | null> {
   const built = await Promise.all(all.map(async (x) => builtOf(x, x.group.id === cid ? issues : await G.issues(x.group.id).catch(() => [] as Issue[]))));
   const placement = built.find((b) => b.cid === cid)!.placement;
   const source = built.find((b) => b.cid === placement?.source)?.placement?.def;
-  const participants = [...new Set([...c.group.members, ...c.chambers.flatMap((ch) => ch.members)].map((m) => m.addr))];
+  const members = councilMembers(c.group, c.chambers);
+  const participants = [...new Set(members.map((m) => m.addr))];
   return {
     ...c,
     weights: issues.find((i) => i.id === weightsIssueId(cid)) ?? null,
-    decisions: issues.filter((i) => !isAuxIssue(i.id)).reverse(),
+    decisions: issues.filter((i) => !isAuxIssue(i.id) && openedInside(i, members)).reverse(),
+    outside: issues.filter((i) => !isAuxIssue(i.id) && !openedInside(i, members)).reverse(),
     participants,
     placement,
     charter: placement?.charter ?? source?.charter,
@@ -96,7 +100,7 @@ export function CouncilsScreen() {
     const cs = councilsOf(groups);
     const extra = await Promise.all(cs.map(async (c) => {
       const issues = await G.issues(c.group.id).catch(() => [] as Issue[]);
-      return { c, purpose: issues.find((i) => i.id === weightsIssueId(c.group.id))?.title ?? "", open: issues.filter((i) => !isAuxIssue(i.id) && i.status !== "closed").length };
+      return { c, purpose: issues.find((i) => i.id === weightsIssueId(c.group.id))?.title ?? "", open: issues.filter((i) => !isAuxIssue(i.id) && i.status !== "closed" && openedInside(i, councilMembers(c.group, c.chambers))).length };
     }));
     return extra;
   }, [G.c.group]);
@@ -653,6 +657,7 @@ function Decisions({ d }: { d: CouncilData }) {
           </div>
         );
       })}
+      <OutsideVotes issues={d.outside} g={d.group} />
       {creating && <NewDecisionModal d={d} onClose={() => setCreating(false)} />}
     </div>
   );
@@ -756,6 +761,7 @@ function Decision({ d, i, args, results, wiki }: { d: CouncilData; i: Issue; arg
       <div class="topline"><span class="crumbs"><a href="#/councils">Councils</a> › <a href={`#${cHref(d.group.id)}`}>{d.group.name}</a> ›</span></div>
       <h1>{i.title}</h1>
       <div class="small muted">Facilitated by {nameOf(i.by)}</div>
+      {!d.participants.includes(i.by) && <OutsideNote name={d.group.name} />}
 
       <div class="row section" style={{ gap: ".4rem", marginTop: "1rem" }} aria-label="Phases">
         {PHASES.map((p, k) => (

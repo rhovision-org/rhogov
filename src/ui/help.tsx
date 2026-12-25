@@ -4,7 +4,7 @@
 import type { ComponentChildren } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import { asking, isAuxIssue, isCouncilId } from "../chain/council";
-import { isMemberOf, membershipStatus } from "../chain/gov";
+import { isMemberOf, membershipStatus, openedInside } from "../chain/gov";
 import { RNode } from "../chain/node";
 import { active, chainReset, communities, displayName, gov, listedName, myAddr, publishedName, reviewBeforeSign, secretKey } from "../state";
 import { Modal, nameOf, pendingWrites, recentErrors, route } from "./kit";
@@ -122,7 +122,7 @@ async function tipsFor(): Promise<Tip[]> {
   // first-run case is carried by Home's own callout instead (RC-01).
   if (!mine.length) tips.push({ text: "You're not in any group yet. Join an open group, or start one and invite people.", href: "#/groups", label: "Groups" });
   const issues = (await Promise.all(mine.filter((g) => !isCouncilId(g.id)).map((g) => G.issues(g.id).then((is) => is.map((i) => ({ i, g }))).catch(() => [])))).flat()
-    .filter(({ i }) => i.status === "open" && !isAuxIssue(i.id));
+    .filter(({ i, g }) => i.status === "open" && !isAuxIssue(i.id) && openedInside(i, g.members));
   const toVote = issues.filter(({ i }) => (i.voters.includes(me) || i.guests.includes(me)) && !i.ballots[me]);
   if (toVote.length) tips.push({ text: `${toVote.length} open vote${toVote.length > 1 ? "s need" : " needs"} your ballot.`, href: `#/v/${toVote[0].g.id}/${toVote[0].i.id}`, label: "Vote" });
   // The opener is the only one who can bring a roll up to date (#6); before the first

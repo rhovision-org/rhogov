@@ -1,6 +1,6 @@
 // votes.tsx — issues: create, cast (approval or ranked), and see the node's weighted result.
 import { useEffect, useState } from "preact/hooks";
-import { type Gov, type Group, type Issue, type Outcome, isMemberOf, makeId, q, qList, qSet, readRecord } from "../chain/gov";
+import { type Gov, type Group, type Issue, type Outcome, isMemberOf, makeId, openedInside, q, qList, qSet, readRecord } from "../chain/gov";
 import { gov, myAddr } from "../state";
 import { DelegateModal, learnFrom } from "./groups";
 import { aboutIssueId, isCouncilId } from "../chain/council";
@@ -27,7 +27,29 @@ const ordinaryIssueHref = (gid: string, iid: string) => `/v/${encodeURIComponent
 export const issueHref = (gid: string, iid: string) =>
   isCouncilId(gid) ? `/c/${encodeURIComponent(gid)}/d/${encodeURIComponent(iid)}` : ordinaryIssueHref(gid, iid);
 
-export function IssueCard({ i, g }: { i: Issue; g?: Group }) {
+/** On a vote whose opener isn't in the group: what that means, before anyone relies on it. */
+export function OutsideNote({ name }: { name: string }) {
+  return (
+    <div class="callout warn small" style={{ marginBottom: "1rem" }}>
+      <b>Whoever opened this isn't a member of {name}.</b> Anyone can open a vote under a group's name and
+      choose who may vote in it, so don't take this as {name}'s decision. It may also be from a member who has since left.
+    </div>
+  );
+}
+
+/** Votes under this group's name that its members didn't open. */
+export function OutsideVotes({ issues, g }: { issues: Issue[]; g: Group }) {
+  if (!issues.length) return null;
+  return (
+    <details class="section">
+      <summary>Opened by people who aren't members ({issues.length})</summary>
+      <p class="muted small">Anyone can open a vote under a group's name. These aren't counted as {g.name}'s votes. One opened by a member who has since left is here too.</p>
+      <div class="stack">{issues.map((i) => <IssueCard i={i} g={g} outside />)}</div>
+    </details>
+  );
+}
+
+export function IssueCard({ i, g, outside }: { i: Issue; g?: Group; outside?: boolean }) {
   if (needsCharterIssueView(i.title, i.id)) {
     // Charter cards never present a plain Issue/4 winner or solicit generic votes.
     return (
@@ -54,7 +76,7 @@ export function IssueCard({ i, g }: { i: Issue; g?: Group }) {
         {g && <span>{g.name}</span>}
         <span>{i.mode === "ranked" ? "Ranked choice" : "Approval"}</span>
         <span>{Object.keys(i.ballots).length}/{i.voters.length} voted</span>
-        {i.status === "open" && onRoll && (voted ? <span class="badge accent">You voted</span> : <span class="badge warn">Your vote is needed</span>)}
+        {i.status === "open" && onRoll && (voted ? <span class="badge accent">You voted</span> : !outside && <span class="badge warn">Your vote is needed</span>)}
         {i.status === "closed" && typeof recorded === "string" && <span>Result: <b>{recorded}</b></span>}
       </div>
     </div>
@@ -370,6 +392,7 @@ function IssueView({ i, g, out, about, wiki }: { i: Issue; g: Group; out: Outcom
         <span>· {i.mode === "ranked" ? "Ranked choice" : "Approval voting"}</span>
         <span>· {Object.keys(i.ballots).length} of {i.voters.length} voted</span>
       </div>
+      {!openedInside(i, g.members) && <OutsideNote name={g.name} />}
       {about && <div class="card soft" style={{ marginBottom: "1rem" }}><Markdown text={about} /></div>}
       <WikiIssuePanel key={G.c.issue + ":" + i.id + ":" + (wiki?.contentHash ?? "")} issue={i} background={about} document={wiki} />
       {lateRoll.length > 0 && (

@@ -1,5 +1,5 @@
 // home.tsx — what needs you now.
-import { type Group, type Issue, isMemberOf, membershipStatus } from "../chain/gov";
+import { type Group, type Issue, isMemberOf, membershipStatus, openedInside } from "../chain/gov";
 import { resolveNames } from "../chain/profile";
 import { active, displayName, gov, learnListed, listedName, myAddr, notePublished } from "../state";
 import { NAME_NEEDS, nameProblem } from "./name-sync";
@@ -8,7 +8,7 @@ import { JoinButton, learnFrom } from "./groups";
 import { Loading, go, useAsync } from "./kit";
 import { LastKnownMemberships } from "./membership";
 import { IssueCard } from "./votes";
-import { asking, isAuxIssue, isChamberOf, isCouncilId } from "../chain/council";
+import { asking, councilMembers, isAuxIssue, isChamberOf, isCouncilId } from "../chain/council";
 
 export function HomeScreen() {
   const G = gov.value!;
@@ -19,7 +19,7 @@ export function HomeScreen() {
     learnFrom(groups, { community: G.c, addr: me }, read);
     // Chambers carry no decisions of their own; a council's are listed under the council.
     const mine = groups.filter((g) => isMemberOf(g, me) && !groups.some((c) => isCouncilId(c.id) && isChamberOf(c.id, g.id)));
-    const issues = (await Promise.all(mine.map((g) => G.issues(g.id).then((is) => is.filter((i) => !isAuxIssue(i.id)).map((i) => [i, g] as [Issue, Group]))))).flat();
+    const issues = (await Promise.all(mine.map((g) => G.issues(g.id).then((is) => is.filter((i) => !isAuxIssue(i.id) && openedInside(i, isCouncilId(g.id) ? councilMembers(g, groups) : g.members)).map((i) => [i, g] as [Issue, Group]))))).flat();
     const inbox = await G.inboxCounts(me).catch(() => ({} as Record<string, number>));
     // Is my name on chain yet? (The "can't find you by name" note depends on it.)
     const [listed, dir] = await Promise.all([G.names().catch(() => ({})), resolveNames(G.node, [me]).catch(() => null)]);
