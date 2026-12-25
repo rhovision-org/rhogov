@@ -203,6 +203,18 @@ const invalidRollClient = {
 await assert.rejects(Gov.prototype.successCharterStatus.call(invalidRollClient, expectedV2.groupId, expectedV2.charterHash), /roll/);
 console.log("PASS: RhoGov v2 status dispatch makes one read and leaves evidence pending");
 
+// success-charter/1 is read-only. A proposal opened before v2 still reads back
+// through the same entry point, and Gov offers no way to open another one.
+const v1Raw = { gid: charter.group.id, title: plan.title, mode: "approval", status: "open",
+  options: ["approve", "reject", "abstain"], voters: { [group[0].addr]: true }, guests: {}, ballots: {} };
+const v1Status = await Gov.prototype.successCharterStatus.call({
+  c: { issue: "rho:id:fixture" }, read: async () => v1Raw,
+} as unknown as InstanceType<typeof Gov>, charter.group.id, charter.charterHash);
+assert.equal(v1Status.status, "pending");
+assert.equal(v1Status.proposalId, vector.proposalId);
+assert.equal("handoffSuccessCharter" in Gov.prototype, false);
+console.log("PASS: RhoGov reads existing v1 proposals and cannot open new ones");
+
 let previewReads = 0;
 const v2PreviewClient = {
   group: async (gid: string) => {

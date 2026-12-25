@@ -1,5 +1,11 @@
 # QuantumOS → RhoGov success-charter/1 handoff (#291)
 
+**`success-charter/1` is read-only.** Its reference fixes one decision rule in
+code, so RhoGov no longer opens new proposals with it. Existing
+`qos/charter-ref/1:` proposals can still be read and audited. New proposals use
+`success-charter/2`, whose signed `charterRule` names the rule and its settings.
+The mapping below describes the version 1 records already on chain.
+
 ## Protocol and acceptance boundary
 
 QuantumOS off-chain ratifies a proposed group charter; RhoGov records the **exact signed artifact** through its **existing Issue/4 contract on Rholo**. No change to node consensus or a new governance identity system is required.
@@ -18,8 +24,7 @@ any logged roll edit (including before the first ballot), and digest drift.
 Group/4 and Issue/4 are separate contracts. An opening-block membership
 comparison is still needed to rule out a concurrent change.
 
-The browser keeps the signed file under its URN in local storage before
-submission. A different browser needs a copy from the group. The reference
+The submitting browser kept the signed file under its URN in local storage. A different browser needs a copy from the group. The reference
 alone proves neither availability nor authorization. A matching local copy
 is reported as `hash-verified`. Missing bytes are reported as `unavailable`.
 Older full-title proposals require separate inspection and block a new
@@ -42,7 +47,7 @@ A common deadline and a pinned settlement and native tally are outstanding.
 - The signer uses the existing funded **REV deploy wallet**; a compact secp256k1 signature covers domain-separated `SHA-256("qos:success-charter/1:handoff\\n" + charterHash + "\\n" + anchor)`. A signature field is `sc1:<anchor>:<compressed-public-key-hex>:<compact-signature-hex>`.
 - Readers verify the signature and ensure that the signer wallet's derived REV address is a recorded RhoGov member and admin. The dyncap anchor↔wallet mapping in the room is still **self-asserted/TOFU**; a valid wallet signature is not a formal cryptographic proof of the hidden dyncap seed.
 - The room bearer secret `cap:room:…`, goals, private notes and unshared personal artifacts must not be placed on chain. The title is **public data** after inclusion.
-- RhoGov exposes `Gov.handoffSuccessCharter` (requires a review callback) and `Gov.successCharterStatus` through `src/chain/gov.ts`. Plain read and canonical checks are in `src/chain/success-charter.ts`.
+- RhoGov exposes `Gov.successCharterStatus` (versions 1 and 2, read-only), `Gov.successCharterBallotAudit` (version 1, read-only) and `Gov.previewSuccessCharterV2` / `Gov.publishReviewedSuccessCharterV2` (version 2) through `src/chain/gov.ts`. It has no version 1 write. Plain read and canonical checks are in `src/chain/success-charter.ts`.
 
 ## Read-only status semantics
 

@@ -12,13 +12,11 @@
 // "fromDeployerId"), so a write can only ever touch the caller's own row.
 
 import * as core from "./rgov-core.js";
-import { opening, archiveCharter, auditVote, frozenRoll } from "./charter-policy.js";
+import { auditVote } from "./charter-policy.js";
 import { observeCharterV2Issue } from "./charter-protocol-v2.js";
 import { inspectRhoGovV2ForPreview, planRhoGovV2Preview } from "./success-charter-v2.js";
 import { openBrowserReviewedCharter, type BrowserCharterScope, type CharterPreview, type CharterReview } from "./charter-v2-browser.js";
-import { proposalId as charterProposalId, encodeCharterTitle,
-         verifyCharterSignatures, readCharterIssue, type ExportedCharter, type CharterStatus
-       } from "./success-charter";
+import { proposalId as charterProposalId, readCharterIssue, type CharterStatus } from "./success-charter";
 import { readConsentPolicy, readCombinedConsentPolicy, type CouncilConsent, type ConsentResponseKind, type ConsentEntry, type ConsentPolicy, type ConsentAdmission, type CombinedConsentPolicy, type ArgumentsSnapshot } from "./council-consent";
 import { readSealedEstimate, sealedPayload, type SealedRound } from "./sealed-council";
 import { revAddressOf } from "./keys";
@@ -813,7 +811,9 @@ export class Gov {
     return this.write(this.c.issue, "propose", [q(iid), term], t);
   }
 
-  // --- QuantumOS success-charter/1 bridge (Issue/4) ---------------------------
+  // --- QuantumOS success-charter bridge (Issue/4) -----------------------------
+  // success-charter/1 is read-only: its reference fixes one decision rule. New
+  // charters go through the v2 path, which carries the rule the group signed.
 
   /** Read an Issue/4 proposal; never mutate the group or infer a vote result. */
   /** Evidence-only read: no policy/quorum promotion from a bare ballot majority. */
@@ -870,50 +870,6 @@ export class Gov {
       }
     }
     return readCharterIssue(toIssue(proposalId, raw), groupId, charterHash);
-  }
-
-  /**
-   * Human-gated, idempotent export into the existing RhoGov Issue/4 contract.
-   * Keep the signed artifact off chain and publish its content address.
-   * The Tick.review callback must approve the exact rholang before signing.
-   */
-  async handoffSuccessCharter(charter: ExportedCharter, onTick?: Tick):
-    Promise<CharterStatus & {submitted:boolean}> {
-    if (!onTick?.review) throw new GovError("explicit human review is required to hand off a charter");
-    encodeCharterTitle(charter); // full off-chain validation
-    const group=await this.group(charter.group.id);
-    if (!group) throw new GovError("on-chain group must exist before charter handoff");
-    verifyCharterSignatures(charter,group.members);
-    const id=charterProposalId(charter.charterHash);
-    const plan = opening(charter, group.members.map(m => m.addr));
-    const prior=await this.issue(id);
-    if (prior) {
-      if (opening(charter, prior.voters).title !== prior.title)
-        throw new GovError("idempotency collision or signature-set mismatch");
-      return {...readCharterIssue(prior, charter.group.id, charter.charterHash), submitted:false};
-    }
-    // A real signed, separately confirmed Issue/4 write. We must never
-    // automatically retry if submission or post-read has an ambiguous outcome.
-    const review = onTick.review;
-    const gated: Tick = Object.assign((msg: string) => onTick(msg), {
-      signed: onTick.signed,
-      review: async (term: string) => {
-        if (!await review(term)) return false;
-        const current = await this.group(charter.group.id);
-        if (!current || JSON.stringify(frozenRoll(current.members.map(m => m.addr))) !== JSON.stringify(plan.voters))
-          throw new GovError("group electorate changed during review");
-        verifyCharterSignatures(charter, current.members);
-        archiveCharter(charter, plan.locator);
-        return true;
-      }
-    });
-    await this.openIssue(id, charter.group.id, plan.title, "approval", plan.options, plan.voters, gated);
-    const after=await this.issue(id);
-    if (!after) return {status:"unknown", proposalId:id,
-                         reason:"submitted but record not yet visible; do not auto-retry",
-                         submitted:true};
-    if (after.title!==plan.title) throw new GovError("post-submit CHAIN_CONTENT_HASH_MISMATCH");
-    return {...readCharterIssue(after,charter.group.id,charter.charterHash),submitted:true};
   }
 
   // --- inbox -----------------------------------------------------------------
