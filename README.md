@@ -164,7 +164,7 @@ any rgov-core client can read them:
 | a vote's description | Issue `<voteId>.about` (mode `about`, empty roll; its title is the text, in a small Markdown subset; shown only when its opener is the vote's opener) |
 | decision | Issue in the council (mode `approval`) |
 | pros and cons | Issue `<decisionId>.args` (options are `pro\|<option>\|<text>`; ballots are endorsements; its title is the background) |
-| phase and decision of record | the facilitator's entry in the decision's `results` |
+| phase and decision of record | the facilitator's entry in the decision's `results`; the record's `rule` names the counting rule it was made under (`READER_RULE` in `gov.ts`) |
 | where a council sits in a loaded template | Issue `<councilId>.definition`, its title URI-encoded JSON `{parent, source, def?}`; the first council created holds the whole definition |
 | request to join a group | membership of the open, hidden Group `~asks:<groupId>` (the asker joins it by their own key; pending = on it, not a member, not invited) |
 

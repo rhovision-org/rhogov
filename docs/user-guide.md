@@ -225,6 +225,11 @@ group's name and choose who may vote in it. rhogov lists those separately, under
 **Opened by people who aren't members**, says so on the vote's page, and doesn't
 count them among the group's votes or ask you to vote in them. A vote opened by
 a member who has since left the group is listed there too.
+In a council, such a decision's page shows no combined result and takes no votes.
+
+**Who counts can change.** The live standing uses the group as it is now, so
+someone leaving can change it, even for a closed vote. The result recorded when
+a vote closes doesn't change, and it says which counting rule it was made under.
 
 **Results.** The **Standing so far** panel shows each option's support and the
 current leader. The node itself does the counting: nobody (not the person who
@@ -508,6 +513,11 @@ How much should each stakeholder group's view count? Everyone decides. On the
 **Voting power** tab, set the sliders to your estimate and submit. Each group's
 power is the **middle value (median)** of everyone's estimates, so a few extreme
 estimates can't swing it.
+
+Only estimates from people in the council now are used. If the estimate itself
+was opened by someone who isn't in the council, none of it is used and every
+group has equal power; the **Voting power** tab says so. That also happens when
+the facilitator who opened it leaves, until they rejoin.
 
 ![Voting power](images/council-power.png)
 

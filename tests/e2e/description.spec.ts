@@ -18,7 +18,7 @@ test("a vote carries a description with links", async ({ browser }) => {
   await alice.getByRole("button", { name: "＋ New vote" }).click();
   await alice.getByPlaceholder("e.g. Which venue for the spring meetup?").fill("Which logo?");
   await alice.getByLabel(/^Description/).fill("We need a **new logo**.\n\n- [Draft A](https://example.org/a.png)\n- [bad](javascript:alert(1))");
-  await alice.getByText("Preview").click();
+  await alice.getByText("Preview", { exact: true }).click();
   await expect(alice.locator(".modal .md b", { hasText: "new logo" })).toBeVisible();
   await alice.getByPlaceholder("Option 1").fill("Draft A");
   await alice.getByPlaceholder("Option 2").fill("Draft B");

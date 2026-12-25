@@ -34,5 +34,7 @@ export async function loadCouncilIssue(G: Pick<Gov, "issue">, iid: string) {
   const i = await G.issue(iid);
   if (!i) return { kind: "missing" } as const;
   if (needsCharterIssueView(i.title, i.id)) return { kind: "charter", i } as const;
-  return { kind: "ordinary", i, args: await G.issue(argsIssueId(iid)) } as const;
+  // As with a description, only the board the decision's opener opened is the decision's.
+  const args = await G.issue(argsIssueId(iid));
+  return { kind: "ordinary", i, args: args?.by === i.by && args.gid === i.gid ? args : null } as const;
 }

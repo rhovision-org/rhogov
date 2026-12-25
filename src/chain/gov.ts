@@ -45,6 +45,21 @@ async function gate(term: string, t?: Tick): Promise<void> {
 }
 
 /**
+ * Which rule this reader applies when it decides whose rows count. The contracts
+ * store some rows from anyone, so two readers can differ; a record made at close
+ * names the rule it was made under.
+ *
+ * current-members/1: judged against the members at the block being read, a vote
+ * is the group's when its opener is a member, a delegation counts when its giver
+ * is, and a council's estimate counts when its author is. This is live standing:
+ * someone leaving changes it, including for a vote already closed. The record
+ * kept at close is what decided, and it doesn't move.
+ *
+ * Change what is counted, change the number.
+ */
+export const READER_RULE = "rhogov/current-members/1";
+
+/**
  * A recorded result, read back from an Issue's `results`.
  *
  * Closing a vote records the node's answer *and* the weights it was taken over, so the
@@ -53,13 +68,14 @@ async function gate(term: string, t?: Tick): Promise<void> {
  * delegations keep moving afterwards. Records made before that are a bare winner
  * string; both shapes are understood, and neither is guessed at.
  */
-export function readRecord(r: RhoValue): { winner: string | null; weight?: number; ballots?: number; frozen: boolean } {
+export function readRecord(r: RhoValue): { winner: string | null; weight?: number; ballots?: number; rule?: string; frozen: boolean } {
   if (r && typeof r === "object" && !Array.isArray(r) && "winner" in (r as Record<string, RhoValue>)) {
     const m = r as Record<string, RhoValue>;
     return {
       winner: m.winner == null ? null : String(m.winner),
       weight: typeof m.weight === "number" ? m.weight : undefined,
       ballots: typeof m.ballots === "number" ? m.ballots : undefined,
+      rule: typeof m.rule === "string" ? m.rule : undefined,
       frozen: true,
     };
   }

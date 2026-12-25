@@ -1,6 +1,6 @@
 // votes.tsx — issues: create, cast (approval or ranked), and see the node's weighted result.
 import { useEffect, useState } from "preact/hooks";
-import { type Gov, type Group, type Issue, type Outcome, isMemberOf, makeId, openedInside, q, qList, qSet, readRecord } from "../chain/gov";
+import { type Gov, type Group, type Issue, type Outcome, isMemberOf, makeId, openedInside, q, qList, qSet, readRecord, READER_RULE } from "../chain/gov";
 import { gov, myAddr } from "../state";
 import { DelegateModal, learnFrom } from "./groups";
 import { aboutIssueId, isCouncilId } from "../chain/council";
@@ -370,7 +370,7 @@ function IssueView({ i, g, out, about, wiki }: { i: Issue; g: Group; out: Outcom
       // (only the ballots freeze), so a record that gets compared against the live
       // tally later starts reading as wrong with nobody having touched it (RT-13).
       const weights = Object.entries(out.weights);
-      const term = `{"winner": ${out.winner ? q(out.winner) : "Nil"}, "weight": ${weights.reduce((x, [, w]) => x + w, 0)}, "ballots": ${Object.keys(out.ballots).length}, "weights": {${weights.map(([a, w]) => `${q(a)}: ${w}`).join(", ")}}}`;
+      const term = `{"winner": ${out.winner ? q(out.winner) : "Nil"}, "weight": ${weights.reduce((x, [, w]) => x + w, 0)}, "ballots": ${Object.keys(out.ballots).length}, "weights": {${weights.map(([a, w]) => `${q(a)}: ${w}`).join(", ")}}, "rule": ${q(READER_RULE)}}`;
       await act("Recording the result", (t) => G.proposeTerm(i.id, term, t), {
         risk: "irreversible",
         key: `propose:${i.id}`,
@@ -566,7 +566,7 @@ function Results({ i, out }: { i: Issue; out: Outcome }) {
               <div>
                 Recorded by {nameOf(by)}: <b>{rec.winner ?? "no winner"}</b>{" "}
                 {rec.frozen
-                  ? <span class="muted">— the node's tally at the moment it closed{rec.ballots !== undefined ? `, over ${rec.ballots} ballot${rec.ballots === 1 ? "" : "s"} weighing ${rec.weight ?? 0}` : ""}</span>
+                  ? <span class="muted">— the node's tally at the moment it closed{rec.ballots !== undefined ? `, over ${rec.ballots} ballot${rec.ballots === 1 ? "" : "s"} weighing ${rec.weight ?? 0}` : ""}{rec.rule ? `, under rule ${rec.rule}` : ""}</span>
                   : <span class="muted">— recorded before rhogov kept the weights it was taken over</span>}
                 {rec.winner === out.winner
                   ? <span class="badge accent">matches the node's tally</span>
@@ -576,13 +576,13 @@ function Results({ i, out }: { i: Issue; out: Outcome }) {
           })}
           {recorded.some(([, r]) => readRecord(r).winner !== out.winner) && (
             <p class="muted" style={{ marginTop: ".4rem" }}>
-              A difference here is not evidence of tampering. Only the ballots freeze when a vote closes; trust, disputes and delegations keep moving, so the node's tally can read differently later with nobody having touched the record. The record is the node's answer at the moment it closed, over the weights kept with it, and that is what decided.
+              A difference here is not evidence of tampering. Only the ballots freeze when a vote closes; trust, disputes and delegations keep moving, and people leave, so the node's tally can read differently later with nobody having touched the record. The record is the node's answer at the moment it closed, over the weights kept with it, and that is what decided.
             </p>
           )}
         </div>
       )}
       <Info title="How the node counts these votes">
-        Nobody counts these votes by hand — not the opener, not this app. The ballots, delegations and trust ratings are public facts in the Group and Issue contracts, and this page asks the node to run its built-in functions over them (<span class="mono">trustLevels → censure → resolveWeights → tally</span>). Anyone can repeat the same query and must get the same answer. A recorded result is a claim by whoever recorded it: closing a vote records the node's answer and the weights it was taken over, so the record can be checked against the weights on chain rather than against whatever the tally says today.
+        Nobody counts these votes by hand — not the opener, not this app. The ballots, delegations and trust ratings are public facts in the Group and Issue contracts. This page leaves out delegations from anyone who isn't in the group now (rule <span class="mono">{READER_RULE}</span>), and asks the node to run its built-in functions over them (<span class="mono">trustLevels → censure → resolveWeights → tally</span>). Anyone can repeat the same query and must get the same answer. A recorded result is a claim by whoever recorded it: closing a vote records the node's answer and the weights it was taken over, so the record can be checked against the weights on chain rather than against whatever the tally says today.
       </Info>
     </div>
   );

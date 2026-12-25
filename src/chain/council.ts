@@ -29,7 +29,7 @@
 //     ballots — anyone can recompute it);
 //   - the combined score: Σ chamber power × chamber's weighted approval share.
 
-import { type Group, type Issue, type Outcome, pendingOf } from "./gov";
+import { type Group, type Issue, type Outcome, openedInside, pendingOf } from "./gov";
 
 export const COUNCIL_PREFIX = "council-";
 export const isCouncilId = (id: string) => id.startsWith(COUNCIL_PREFIX) && !id.includes(".");
@@ -72,6 +72,14 @@ export function councilsOf(groups: Group[]): Council[] {
 export const councilMembers = (council: Group, groups: Group[]) =>
   [council, ...groups.filter((c) => isChamberOf(council.id, c.id))].flatMap((g) => g.members);
 
+/**
+ * The council's voting-power estimate, or null when the one stored under its id
+ * isn't the council's own. An issue id goes to whoever opens it first, so the id
+ * alone doesn't say who is behind it: the opener picks who may estimate.
+ */
+export const councilWeights = (c: Council, issues: Issue[]): Issue | null =>
+  issues.find((i) => i.id === weightsIssueId(c.group.id) && i.gid === c.group.id && openedInside(i, councilMembers(c.group, c.chambers))) ?? null;
+
 // --- chamber power -----------------------------------------------------------
 
 /** "<chamberId>=<n>" ballot entries → {chamberId: n}. Malformed entries are ignored. */
@@ -113,9 +121,13 @@ export interface Power {
  * made before a stakeholder group was added is not an estimate of 0 for it. Such
  * a ballot still counts for the chambers it names, and the chamber's median is
  * taken over the ballots that do name it. An explicit "<id>=0" is a 0.
+ *
+ * Only estimates by `members`, the council's people today, count (READER_RULE):
+ * the roll is whatever the opener listed, and it keeps people who have left.
  */
-export function chamberPower(chambers: string[], weightsIssue: Issue | null): Power {
-  const ballots = Object.values(weightsIssue?.ballots ?? {}).map(parseEstimate)
+export function chamberPower(chambers: string[], weightsIssue: Issue | null, members: string[]): Power {
+  const inside = new Set(members);
+  const ballots = Object.entries(weightsIssue?.ballots ?? {}).filter(([by]) => inside.has(by)).map(([, b]) => parseEstimate(b))
     .map((e) => {
       const named = chambers.filter((c) => c in e);
       const tot = named.reduce((s, c) => s + e[c], 0);
