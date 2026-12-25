@@ -7,6 +7,7 @@
 // on a network that holds value.
 import { Gov, makeId, type Community } from "../src/chain/gov";
 import { RNode } from "../src/chain/node";
+import * as core from "../src/chain/rgov-core.js";
 import { revAddressOf } from "../src/chain/keys";
 import { localnetExploreQueue, queuedExploreFetch } from "./localnet-explore";
 
@@ -115,6 +116,30 @@ ok("alice, who vouched for bob at 4, is slashed", (st.levels[A] ?? 0) < 5, st.le
 await alice.censure(gid, B, false);
 st = await alice.standing(gid);
 ok("withdrawing a censure lifts it", !st.discredited.includes(B), st);
+
+// Group/4, still running in older communities, stores a delegation from anyone.
+// Someone outside the group must not add a vote by it.
+{
+  const answer = await new RNode(NODE, genesis).deploy(`new return in {\n${core.installGroupProgram()}\n}`, KEYS.alice, { phloLimit: 2_000_000 });
+  const v4 = { ...c, group: JSON.stringify(answer).match(/rho:id:[a-z0-9]+/)![0] };
+  const old = (k: keyof typeof KEYS) => new Gov(v4, () => KEYS[k]);
+  const og = makeId("Older group"), oi = makeId("Older vote");
+  await old("alice").createGroup(og, "Older group", "invite");
+  await old("alice").invite(og, B);
+  await old("bob").join(og, "Bob");
+  await old("alice").openIssue(oi, og, "Tea or coffee?", "approval", ["Coffee", "Tea"], [A, B]);
+  await Promise.all([old("alice").cast(oi, ["Coffee"]), old("bob").cast(oi, ["Tea"])]);
+  const before = await old("alice").outcome(og, oi);
+  await old("carol").delegate(og, B, null);
+  await old("carol").delegate(og, B, oi);
+  ok("Group/4 stores an outsider's delegation", (await old("alice").group(og))!.deleg[C] === B);
+  const after = await old("alice").outcome(og, oi);
+  ok("an outsider's delegation adds no vote", after.weights[B] === 1 && after.weights[A] === 1 && after.winner === before.winner, after);
+  await old("alice").invite(og, C);
+  await old("carol").join(og, "Carol");
+  const joined = await old("alice").outcome(og, oi);
+  ok("the same delegation counts once she is a member", joined.weights[B] === 2, joined.weights);
+}
 
 await bob.send(A, "note", { subject: "Hello", body: "Seeds arrive Tuesday" });
 const counts = await carol.inboxCounts(A);

@@ -369,18 +369,32 @@ const lookupRead = (uri: string, caps: string, rec: string) =>
  *
  *   Group.ratingsOf + adminsOf ─▶ rho:gov:trustLevels ─▶ levels
  *   Group.censuresOf + levels + vouchersOf ─▶ rho:gov:censure ─▶ (discredited, levels')
- *   ballots + Group.delegationsOf(gid, iid) + levels' ─▶ rho:gov:resolveWeights ─▶ weights
+ *   ballots + Group.delegationsOf(gid, iid), members' rows only + levels' ─▶ rho:gov:resolveWeights ─▶ weights
  *   ballots + weights + mode ─▶ rho:gov:tally ─▶ winner
  *
  * With no ratings at all, trust is passed as {} so every member weighs 1 —
  * one person, one vote — matching quantum-os's trustWeightsFor.
+ *
+ * Only a current member can hand over a vote. Group/5 refuses anyone else, but
+ * Group/4 stores the row, and resolveWeights would add a vote for it.
  */
 export function standingProgram(groupUri: string, gid: string, issueUri?: string, iid?: string, ballotsLiteral?: string): string {
   const withIssue = !!(issueUri && iid);
   return `new return, lookup(\`rho:registry:lookup\`),
     trustLevels(\`rho:gov:trustLevels\`), censure(\`rho:gov:censure\`),
     resolveWeights(\`rho:gov:resolveWeights\`), tally(\`rho:gov:tally\`),
-    gRec, gCaps, iRec, iCaps, r1, r2, r3, r4, r5, r6, lv, cs, trustCh, w, t in {
+    gRec, gCaps, iRec, iCaps, r1, r2, r3, r4, r5, r6, lv, cs, trustCh, w, t${withIssue ? ", rows, roll, fromMembers" : ""} in {
+  ${withIssue ? `contract fromMembers(@from, @members, @kept, ret) = {
+    match from {
+      [(voter, to) ...rest] => {
+        match members.contains(voter) {
+          true  => { fromMembers!(rest, members, kept.set(voter, to), *ret) }
+          false => { fromMembers!(rest, members, kept, *ret) }
+        }
+      }
+      _ => { ret!(kept) }
+    }
+  } |` : ""}
   ${lookupRead(groupUri, "gCaps", "gRec")} |
   ${withIssue ? lookupRead(issueUri!, "iCaps", "iRec") : `iCaps!({"read": Nil})`} |
   for (@gc <- gCaps; @ic <- iCaps) {
@@ -390,7 +404,8 @@ export function standingProgram(groupUri: string, gid: string, issueUri?: string
         @gRead!("adminsOf", [${q(gid)}], *r2) |
         @gRead!("censuresOf", [${q(gid)}], *r3) |
         ${withIssue
-          ? `@gRead!("delegationsOf", [${q(gid)}, ${q(iid!)}], *r4) | ${ballotsLiteral ? `r5!(${ballotsLiteral}) | r6!("approval") |` : `@iRead!("ballotsOf", [${q(iid!)}], *r5) | @iRead!("modeOf", [${q(iid!)}], *r6) |`}`
+          ? `@gRead!("delegationsOf", [${q(gid)}, ${q(iid!)}], *rows) | @gRead!("roll", [${q(gid)}], *roll) |
+        for (@handed <- rows; @members <- roll) { fromMembers!(handed.toList(), members, {}, *r4) } | ${ballotsLiteral ? `r5!(${ballotsLiteral}) | r6!("approval") |` : `@iRead!("ballotsOf", [${q(iid!)}], *r5) | @iRead!("modeOf", [${q(iid!)}], *r6) |`}`
           : `r4!({}) | r5!({}) | r6!("approval") |`}
         for (@ratings <- r1; @admins <- r2; @censures <- r3; @deleg <- r4; @ballots <- r5; @mode <- r6) {
           trustLevels!(ratings, admins, *lv) |
