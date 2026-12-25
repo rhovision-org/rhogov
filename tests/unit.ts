@@ -3,7 +3,7 @@ import { ARCHIVE_MAX_BYTES, exportInboxArchive, mergeInboxArchive, parseInboxArc
 import { approvalShare, approvals, asking, chamberPower, combine, councilWeights, decodeArg, encodeArg, estimateBallot, parseEstimate } from "../src/chain/council";
 import { checkGate, phaseOf } from "../src/chain/gates";
 import { RHOLO_TEMPLATE, VOLUNTARY_CHARTER, checkDefinition, exportDefinition, groupCalls, issueCalls, laterUnder, readPlacement, sourceOf } from "../src/chain/definition";
-import { Gov, type Group, type GroupsRead, type InboxMessage, membershipStatus, pendingOf, readRecord, ReviewDeclined, toGroup } from "../src/chain/gov";
+import { Gov, type Group, type GroupsRead, type InboxMessage, membershipStatus, pendingOf, readRecord, ReviewDeclined, toGroup, toIssue } from "../src/chain/gov";
 import {
   active, addCommunity, addressBook, archived, archiveForTransfer, chainIdOf, chainReset, displayName, earlier, fromEarlierChain,
   importArchive, knownGenesis, learnGroups, learnListed, learnNames, liveGenesis, memberships, membershipKey, membershipOf, myAddr,
@@ -183,10 +183,12 @@ ok("an explicit 0 still counts", p.share.b === 0, p);
 
 p = chamberPower(["a", "b"], issue({ v1: ["a=3", "b=1"], out1: ["b=1"], out2: ["b=1"] }), ["v1"]);
 ok("an estimate by someone outside the council doesn't count", p.share.a === 0.75 && p.estimators === 1, p);
-const estimate = (by: string, gid = "council-x") => ({ id: "council-x.weights", gid, by, ballots: {} } as any);
+const estimate = (by: string, gid = "council-x") => ({ id: "council-x.weights", gid, by, storedMode: "estimate", ballots: {} } as any);
 const seated = { group: council, chambers: [{ ...chamber, members: [{ addr: "z", role: "member", label: "" }] }] } as any;
 ok("a council's estimate is one its people opened", !!councilWeights(seated, [estimate("a")]) && !!councilWeights(seated, [estimate("z")]));
 ok("an estimate an outsider opened isn't the council's", councilWeights(seated, [estimate("mallory")]) === null && councilWeights(seated, [estimate("a", "council-y")]) === null);
+const read = (mode: string) => toIssue("council-x.weights", { gid: "council-x", by: "a", mode, status: "open", title: "", options: [], voters: {}, guests: {}, ballots: {}, results: {} })!;
+ok("only an issue in estimate mode is the council's estimate", !!councilWeights(seated, [read("estimate")]) && ["approval", "ranked", "args"].every((m) => councilWeights(seated, [read(m)]) === null));
 
 // Combination across stakeholder groups.
 const out = (weights: Record<string, number>, ballots: Record<string, string[]>) => ({ weights, ballots, levels: {}, discredited: [], trustActive: false, winner: null, mode: "approval" });

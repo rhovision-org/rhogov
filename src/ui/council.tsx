@@ -33,7 +33,7 @@ const pct = (x: number) => `${Math.round(x * 100)}%`;
 
 interface CouncilData extends Council {
   weights: Issue | null;
-  /** An estimate is stored under the council's id, but nobody in the council opened it, so it isn't used. */
+  /** Something is stored under the estimate's id, but it isn't an estimate the council opened, so it isn't used. */
   strayWeights: boolean;
   decisions: Issue[];
   /** Opened under the council's id by someone who isn't in it. */
@@ -595,7 +595,7 @@ function Stakeholders({ d }: { d: CouncilData }) {
 /** Why every group has equal power although an estimate exists. */
 function StrayWeights() {
   return (
-    <p class="callout warn small">The voting-power estimate stored for this council was opened by someone who isn't in it, so its estimates aren't used and every group has equal power. If a facilitator opened it and has since left, their rejoining brings the estimates back.</p>
+    <p class="callout warn small">The voting-power estimate stored for this council was opened by someone who isn't in it, or isn't an estimate, so it isn't used and every group has equal power. If a facilitator opened it and has since left, their rejoining brings the estimates back.</p>
   );
 }
 

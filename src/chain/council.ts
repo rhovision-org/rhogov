@@ -74,11 +74,11 @@ export const councilMembers = (council: Group, groups: Group[]) =>
 
 /**
  * The council's voting-power estimate, or null when the one stored under its id
- * isn't the council's own. An issue id goes to whoever opens it first, so the id
+ * isn't an estimate the council opened. An issue id goes to whoever opens it first, so the id
  * alone doesn't say who is behind it: the opener picks who may estimate.
  */
 export const councilWeights = (c: Council, issues: Issue[]): Issue | null =>
-  issues.find((i) => i.id === weightsIssueId(c.group.id) && i.gid === c.group.id && openedInside(i, councilMembers(c.group, c.chambers))) ?? null;
+  issues.find((i) => i.id === weightsIssueId(c.group.id) && i.gid === c.group.id && i.storedMode === "estimate" && openedInside(i, councilMembers(c.group, c.chambers))) ?? null;
 
 // --- chamber power -----------------------------------------------------------
 

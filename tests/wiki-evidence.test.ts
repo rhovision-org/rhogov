@@ -66,14 +66,14 @@ test("evidence anchor requires finality and walks back to a finalized block", as
 test("a council's estimate counts only when its people opened it and wrote it", async () => {
   const n = new RNode("http://localhost");
   n.evidenceAnchor = async () => h;
-  let opener = "alice";
+  let opener = "alice", proposer = "alice";
   const people: Record<string, RhoValue> = { "council-x": { alice: { role: "admin" }, bob: { role: "member" } },
     "council-x.users": { alice: { role: "admin" } }, "council-x.dev": { bob: { role: "admin" } } };
   n.exploreAt = async (term): Promise<RhoValue[]> => {
     if (term.includes('"issueOf"') && term.includes(".weights")) return [{ gid: "council-x", by: opener, mode: "estimate", status: "open",
       options: ["council-x.dev", "council-x.users"], voters: {}, results: {},
       ballots: { alice: ["council-x.users=80", "council-x.dev=20"], mallory: ["council-x.users=0", "council-x.dev=100"] } }];
-    if (term.includes('"issueOf"')) return [{ gid: "council-x", by: "alice", mode: "approval", status: "open",
+    if (term.includes('"issueOf"')) return [{ gid: "council-x", by: proposer, mode: "approval", status: "open",
       options: [a, b], voters: { alice: true, bob: true }, ballots: { alice: [a], bob: [b] }, results: {} }];
     if (term.includes('"groups"')) return [["council-x", "council-x.users", "council-x.dev"]];
     if (term.includes('"groupOf"')) return [{ members: people[Object.keys(people).reverse().find(id => term.includes(`"${id}"`))!] }];
@@ -85,4 +85,6 @@ test("a council's estimate counts only when its people opened it and wrote it", 
   assert.deepEqual(out.snapshot.chambers.map(x => [x.id, x.power]), [["council-x.dev", 20], ["council-x.users", 80]]);
   opener = "mallory";
   await assert.rejects(() => readWikiSupermajority(c, "vote", n), /not opened by a council member/);
+  opener = "alice"; proposer = "mallory";
+  await assert.rejects(() => readWikiSupermajority(c, "vote", n), /not opened by a current member/);
 });

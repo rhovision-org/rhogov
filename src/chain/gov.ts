@@ -166,6 +166,8 @@ export interface Issue {
   by: string;
   status: "open" | "locked" | "closed";
   mode: "approval" | "ranked";
+  /** The mode as the contract holds it, which may also be "estimate", "args", "about" or "definition". */
+  storedMode?: string;
   options: string[];
   /** Native public options, before client-projected sealed reveals. */
   publicOptions?: string[];
@@ -356,6 +358,7 @@ export function toIssue(id: string, raw: RhoValue): Issue | null {
     by: String(i.by ?? ""),
     status: i.status === "closed" ? "closed" : i.status === "locked" ? "locked" : "open",
     mode: i.mode === "ranked" ? "ranked" : "approval",
+    ...(typeof i.mode === "string" ? { storedMode: i.mode } : {}),
     options, publicOptions,
     voters: keys(i.voters),
     guests: keys(i.guests),
