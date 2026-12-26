@@ -7,6 +7,7 @@ import { Balance, PURPOSE } from "./setup";
 import { JoinButton, learnFrom } from "./groups";
 import { Loading, go, useAsync } from "./kit";
 import { LastKnownMemberships } from "./membership";
+import { PollsSection } from "./polls";
 import { IssueCard } from "./votes";
 import { asking, isAuxIssue, isChamberOf, isCouncilId } from "../chain/council";
 
@@ -20,6 +21,7 @@ export function HomeScreen() {
     // Chambers carry no decisions of their own; a council's are listed under the council.
     const mine = groups.filter((g) => isMemberOf(g, me) && !groups.some((c) => isCouncilId(c.id) && isChamberOf(c.id, g.id)));
     const issues = (await Promise.all(mine.map((g) => G.issues(g.id).then((is) => is.filter((i) => !isAuxIssue(i.id)).map((i) => [i, g] as [Issue, Group]))))).flat();
+    const polls = await G.polls().catch(() => null);
     const inbox = await G.inboxCounts(me).catch(() => ({} as Record<string, number>));
     // Is my name on chain yet? (The "can't find you by name" note depends on it.)
     const [listed, dir] = await Promise.all([G.names().catch(() => ({})), resolveNames(G.node, [me]).catch(() => null)]);
@@ -28,7 +30,7 @@ export function HomeScreen() {
     // With REV the name goes on the list by itself; only without it is there
     // anything to tell (or do).
     const bal = await G.node.balance(me).catch(() => null);
-    return { groups, mine, issues, inbox, bal };
+    return { groups, mine, issues, polls, inbox, bal };
   }, [G.c.group, me]);
   return (
     <div>
@@ -36,15 +38,15 @@ export function HomeScreen() {
       <p class="muted">{active.value!.name}</p>
       {!a.data && <LastKnownMemberships />}
       <Loading a={a}>{() => {
-        const { groups, mine, issues, inbox, bal } = a.data!;
+        const { groups, mine, issues, polls, inbox, bal } = a.data!;
         const needs = issues.filter(([i]) => i.status === "open" && (i.voters.includes(me) || i.guests.includes(me)) && !i.ballots[me]);
         const openOthers = issues.filter(([i]) => i.status === "open" && !needs.some(([x]) => x.id === i.id));
         const invites = groups.filter((g) => membershipStatus(g, me) === "invited");
         const asks = groups.filter((g) => membershipStatus(g, me) === "asked");
         const unread = Object.values(inbox).reduce((x, y) => x + y, 0);
-        // Nothing has ever happened here: no group has been made, so there is
+        // Nothing has ever happened here: no group or poll has been made, so there is
         // nothing to be caught up on and the first action is the only one (CS-002, CS-003).
-        const empty = groups.length === 0;
+        const empty = groups.length === 0 && !polls?.length;
         return (
           <div class="stack">
             <p class="muted small">{PURPOSE}</p>
@@ -82,6 +84,7 @@ export function HomeScreen() {
                 <div class="stack">{openOthers.map(([i, g]) => <IssueCard i={i} g={g} />)}</div>
               </div>
             )}
+            <PollsSection polls={polls} />
             <div class="section">
               <div class="row between"><h2 style={{ margin: 0 }}>Your groups</h2><a href="#/groups">All groups →</a></div>
               {mine.length ? (

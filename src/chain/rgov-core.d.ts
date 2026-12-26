@@ -6,6 +6,7 @@ export function installInboxProgram(): string;
 export function installGroupProgram(): string;
 export function installCouncilGroupProgram(): string;
 export function installCouncilIssueProgram(): string;
+export function installOpenIssueProgram(): string;
 export function installIssueProgram(): string;
 export function writeProgram(uri: string, facet: string, verb: string, args?: string[], opts?: { asAdmin?: boolean }): string;
 export function readProgram(uri: string, verb: string, args?: string[]): string;

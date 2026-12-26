@@ -163,6 +163,7 @@ any rgov-core client can read them:
 | voting-power estimates | Issue `<councilId>.weights` (mode `estimate`; a ballot is `["<groupId>=<percent>", …]`; its title is the council's purpose) |
 | a vote's description | Issue `<voteId>.about` (mode `about`, empty roll; its title is the text, in a small Markdown subset; shown only when its opener is the vote's opener) |
 | decision | Issue in the council (mode `approval`) |
+| community poll | Issue under the id `~polls`, which is not a group, opened with Issue/6's `openToAll`: any key votes, one vote each, non-binding |
 | pros and cons | Issue `<decisionId>.args` (options are `pro\|<option>\|<text>`; ballots are endorsements; its title is the background) |
 | phase and decision of record | the facilitator's entry in the decision's `results` |
 | where a council sits in a loaded template | Issue `<councilId>.definition`, its title URI-encoded JSON `{parent, source, def?}`; the first council created holds the whole definition |
