@@ -175,6 +175,12 @@ ok("a member who joined after it opened votes without being added", !!out.ballot
 ok("a member who left keeps the vote they had when it opened", !!out.ballots[B], out.ballots);
 ok("a non-member's ballot is stored but not counted", !!(await alice.issue(oiid))!.ballots[D] && !out.ballots[D], out.ballots);
 ok("the node's tally counts only those ballots", out.winner === "Jingle Bells", out);
+await alice.closeOpenVote((await alice.issue(oiid))!, Object.keys(out.ballots));
+await carol.leave(og);
+await dave.join(og, "Dave");
+const closedOut = await alice.outcome(og, oiid);
+ok("after closing, a leaver still counts and a late joiner's old ballot still doesn't",
+  !!closedOut.ballots[C] && !closedOut.ballots[D] && closedOut.winner === "Jingle Bells", closedOut.ballots);
 
 await bob.send(A, "note", { subject: "Hello", body: "Seeds arrive Tuesday" });
 const counts = await carol.inboxCounts(A);

@@ -343,7 +343,9 @@ function IssueView({ i, g, out, about, wiki }: { i: Issue; g: Group; out: Outcom
   const onRoll = canVoteOn(i, g, me);
   const isOpener = me === i.by;
   // Issue/4 logs every roll change with the ballots already cast (quantum-os#244).
-  const lateRoll = i.rollLog.filter((e) => e.ballotsBefore > 0);
+  // On a vote open to everyone the list shuts nobody out; closing saves the counted
+  // voters onto it (Gov.closeOpenVote), which is not a change to who may vote.
+  const lateRoll = i.anyone ? [] : i.rollLog.filter((e) => e.ballotsBefore > 0);
   const member = isMemberOf(g, me);
   // On a vote open to everyone, members vote without being added, so nobody is missing.
   const missing = i.anyone ? [] : g.members.map((m) => m.addr).filter((a) => !i.voters.includes(a));
@@ -368,7 +370,7 @@ function IssueView({ i, g, out, about, wiki }: { i: Issue; g: Group; out: Outcom
   const standingDelegate = me ? g.deleg[me] : undefined;
 
   const closeAndRecord = async () => {
-    const closed = await act("Closing the vote", (t) => G.close(i.id, t), {
+    const closed = await act("Closing the vote", (t) => i.anyone ? G.closeOpenVote(i, Object.keys(out.ballots), t) : G.close(i.id, t), {
       risk: "irreversible",
       key: `close:${i.id}`,
       confirm: "Close voting? No more ballots can be cast. The node's tally will be recorded as the result under your name.",
