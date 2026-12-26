@@ -259,6 +259,8 @@ How it works:
   on.
 - **Voting yourself always wins.** Your own ballot replaces your delegation for
   that vote.
+- **Only members can hand a vote over.** A delegation from someone who isn't in
+  the group adds nothing.
 - A delegation that loops back on itself is ignored, and those votes aren't
   counted.
 
@@ -500,6 +502,8 @@ How much should each stakeholder group's view count? Everyone decides. On the
 **Voting power** tab, set the sliders to your estimate and submit. Each group's
 power is the **middle value (median)** of everyone's estimates, so a few extreme
 estimates can't swing it.
+
+Only estimates from people in the council count.
 
 ![Voting power](images/council-power.png)
 

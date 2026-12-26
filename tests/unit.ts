@@ -165,21 +165,24 @@ ok("only admins are asked", asking([chamber], "b").length === 0);
 ok("estimate round trip", eq(parseEstimate(estimateBallot({ "c.dev": 30, "c.val": 70 })), { "c.dev": 30, "c.val": 70 }));
 ok("malformed estimate entries ignored", eq(parseEstimate(["x=1", "junk", "y=-3", "z=abc"]), { x: 1 }));
 const issue = (ballots: Record<string, string[]>) => ({ ballots } as any);
-let p = chamberPower(["a", "b"], null);
+let p = chamberPower(["a", "b"], null, []);
 ok("no estimates → equal power", p.share.a === 0.5 && p.share.b === 0.5 && p.estimators === 0, p);
-p = chamberPower(["a", "b", "c"], issue({ v1: ["a=60", "b=20", "c=20"], v2: ["a=20", "b=60", "c=20"], v3: ["a=1", "b=1", "c=8"] }));
+p = chamberPower(["a", "b", "c"], issue({ v1: ["a=60", "b=20", "c=20"], v2: ["a=20", "b=60", "c=20"], v3: ["a=1", "b=1", "c=8"] }), ["v1", "v2", "v3"]);
 // normalised: v1 60/20/20, v2 20/60/20, v3 10/10/80 → medians a 20, b 20, c 20 → equal thirds
 ok("median resists one extreme estimate", Math.abs(p.share.c - 1 / 3) < 1e-9 && p.estimators === 3, p);
-p = chamberPower(["a", "b"], issue({ v1: ["a=3", "b=1"] }));
+p = chamberPower(["a", "b"], issue({ v1: ["a=3", "b=1"] }), ["v1", "v2", "v3"]);
 ok("only proportions matter", p.share.a === 0.75, p);
 // A stakeholder group added after people estimated: older ballots don't name it.
-p = chamberPower(["a", "b", "n"], issue({ v1: ["a=50", "b=50"], v2: ["a=30", "b=70"], v3: ["a=20", "b=40", "n=40"] }));
+p = chamberPower(["a", "b", "n"], issue({ v1: ["a=50", "b=50"], v2: ["a=30", "b=70"], v3: ["a=20", "b=40", "n=40"] }), ["v1", "v2", "v3"]);
 // a: 50, 30, 20 → 30; b: 50, 70, 40 → 50; n: only v3 names it → 40; shares 30/120, 50/120, 40/120
 ok("a ballot that doesn't name a group isn't a 0 for it", Math.abs(p.share.n - 40 / 120) < 1e-9 && p.coveredBy.n === 1 && p.coveredBy.a === 3 && p.estimators === 3, p);
-p = chamberPower(["a", "b", "n"], issue({ v1: ["a=50", "b=50"] }));
+p = chamberPower(["a", "b", "n"], issue({ v1: ["a=50", "b=50"] }), ["v1", "v2", "v3"]);
 ok("a group nobody has estimated yet has no power", p.share.n === 0 && p.share.a === 0.5 && p.coveredBy.n === 0, p);
-p = chamberPower(["a", "b"], issue({ v1: ["a=1", "b=0"], v2: ["a=1", "b=0"], v3: ["a=1", "b=1"] }));
+p = chamberPower(["a", "b"], issue({ v1: ["a=1", "b=0"], v2: ["a=1", "b=0"], v3: ["a=1", "b=1"] }), ["v1", "v2", "v3"]);
 ok("an explicit 0 still counts", p.share.b === 0, p);
+
+p = chamberPower(["a", "b"], issue({ v1: ["a=3", "b=1"], out1: ["b=1"], out2: ["b=1"] }), ["v1"]);
+ok("an estimate by someone outside the council doesn't count", p.share.a === 0.75 && p.estimators === 1, p);
 
 // Combination across stakeholder groups.
 const out = (weights: Record<string, number>, ballots: Record<string, string[]>) => ({ weights, ballots, levels: {}, discredited: [], trustActive: false, winner: null, mode: "approval" });

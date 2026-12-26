@@ -109,9 +109,13 @@ export interface Power {
  * made before a stakeholder group was added is not an estimate of 0 for it. Such
  * a ballot still counts for the chambers it names, and the chamber's median is
  * taken over the ballots that do name it. An explicit "<id>=0" is a 0.
+ *
+ * Only the council's own people set its voting power, so only estimates by
+ * `members` count: the roll is whatever the opener listed.
  */
-export function chamberPower(chambers: string[], weightsIssue: Issue | null): Power {
-  const ballots = Object.values(weightsIssue?.ballots ?? {}).map(parseEstimate)
+export function chamberPower(chambers: string[], weightsIssue: Issue | null, members: string[]): Power {
+  const inside = new Set(members);
+  const ballots = Object.entries(weightsIssue?.ballots ?? {}).filter(([by]) => inside.has(by)).map(([, b]) => parseEstimate(b))
     .map((e) => {
       const named = chambers.filter((c) => c in e);
       const tot = named.reduce((s, c) => s + e[c], 0);

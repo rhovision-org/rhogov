@@ -588,7 +588,7 @@ function PowerPanel({ d }: { d: CouncilData }) {
   const G = gov.value!;
   const me = myAddr.value;
   const ids = d.chambers.map((c) => c.id);
-  const power = chamberPower(ids, d.weights);
+  const power = chamberPower(ids, d.weights, d.participants);
   const mine = me && d.weights?.ballots[me] ? parseEstimate(d.weights.ballots[me]) : null;
   const [est, setEst] = useState<Record<string, number>>(() => Object.fromEntries(ids.map((id) => [id, mine?.[id] ?? Math.round(100 / Math.max(1, ids.length))])));
   const tot = Object.values(est).reduce((s, x) => s + x, 0);
@@ -715,6 +715,7 @@ function DecisionScreen({ d, iid }: { d: CouncilData; iid: string }) {
     const screen = await loadCouncilIssue(G, iid);
     if (screen.kind !== "ordinary") return screen;
     const { i, args } = screen;
+    if (i.gid !== d.group.id) return { kind: "missing" } as const;
     const side = await G.issue(wikiIssueId(iid)).catch(() => null);
     const results: ChamberResult[] = await Promise.all(d.chambers.map(async (ch) => {
       const b = chamberBallots(ch, i.ballots);
@@ -738,10 +739,10 @@ function Decision({ d, i, args, results, wiki }: { d: CouncilData; i: Issue; arg
   const me = myAddr.value;
   const rec = recordOf(i);
   const facilitator = me === i.by;
-  const power = chamberPower(d.chambers.map((c) => c.id), d.weights);
+  const power = chamberPower(d.chambers.map((c) => c.id), d.weights, d.participants);
   const total = combine(i.options, results, power);
   // The phase shown is the facilitator's record, stepped forward by any gates that hold (gates.ts).
-  const ph = phaseOf(rec.phase, rec.hold, { decision: i, args, results, power });
+  const ph = phaseOf(rec.phase, rec.hold, { decision: i, args: args && { ...args, ballots: Object.fromEntries(Object.entries(args.ballots).filter(([by]) => d.participants.includes(by))) }, results, power });
   const phaseIx = PHASES.findIndex((p) => p.id === ph.phase);
   const closed = rec.phase === "decided";
   const myChambers = d.chambers.filter((ch) => isMemberOf(ch, me));
