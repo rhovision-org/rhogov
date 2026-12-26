@@ -1,0 +1,88 @@
+name: Standalone MrE Profile A browser qualification
+on:
+  push:
+    branches: [aria/mre-browser-qualification-20261226-01]
+permissions:
+  contents: read
+jobs:
+  profile-a:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    env:
+      QOS_SOURCE: 7dc78f0d569fd67fa92785871f2d44285080f043
+      MRE_WASM_SHA256: c8167b9ff8bd3c40130757df375c4fe199ccc444b44208820769163275b15b55
+      MRE_VECTOR_SHA256: 99b85c395e792eed8b30708d493c03f87d778965634b6db449a04d77759d832f
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Checkout exact QOS math source
+        uses: actions/checkout@v4
+        with:
+          repository: rhovision-org/quantum-os
+          ref: 7dc78f0d569fd67fa92785871f2d44285080f043
+          path: quantum-os-source
+          persist-credentials: false
+      - name: Verify candidate, source and shared vectors
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git -C quantum-os-source rev-parse HEAD)" = "$QOS_SOURCE"
+          echo "$MRE_VECTOR_SHA256  quantum-os-source/crates/mre-core/tests/qlf_vectors.json" | sha256sum -c -
+          cmp tests/qlf_vectors.json quantum-os-source/crates/mre-core/tests/qlf_vectors.json
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - name: Install pinned wasm-pack
+        run: cargo install wasm-pack --version 0.15.1 --locked
+      - name: Build exact Profile A web module and verify expected digest
+        run: |
+          set -euo pipefail
+          cd quantum-os-source
+          wasm-pack build crates/mre-core --target web --out-dir "$GITHUB_WORKSPACE/tools/mre-preview/generated" -- --features wasm --locked
+          cd ..
+          echo "$MRE_WASM_SHA256  tools/mre-preview/generated/mre_core_bg.wasm" | sha256sum -c -
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Install locked browser dependencies
+        run: npm ci
+      - name: Exercise existing adapter and fixture transport
+        run: |
+          node --import tsx tests/mre-adapter.test.ts
+          node --import tsx --test tests/mre-browser-adapter.test.ts
+          npm run typecheck
+      - name: Build standalone local preview
+        run: |
+          node tools/mre-preview/build.mjs
+          cmp tools/mre-preview/generated/mre_core_bg.wasm tools/mre-preview/dist/mre_core_bg.wasm
+      - name: Install Chromium from locked Playwright
+        run: npx playwright install --with-deps chromium
+      - name: Verify twelve actual Chromium WebWASM vectors
+        run: node --test tests/mre-browser-preview.browser.mjs
+      - name: Write limited-scope receipt
+        run: |
+          node --input-type=module - <<'JS'
+          import { readFileSync, writeFileSync } from "node:fs";
+          import { createHash } from "node:crypto";
+          const digest = p => createHash("sha256").update(readFileSync(p)).digest("hex");
+          const receipt = {
+            rhogovCandidate: process.env.GITHUB_SHA,
+            rhogovBase: "8a76adca9a66a9f73bdaece71e02e5ff5aee34fd",
+            qosSource: process.env.QOS_SOURCE,
+            vectorSha256: digest("tests/qlf_vectors.json"),
+            webWasmSha256: digest("tools/mre-preview/dist/mre_core_bg.wasm"),
+            actualChromiumWebWasmVectors: 12,
+            existingAdapterTests: "pass",
+            fixtureTransportTests: "pass",
+            appliedToTally: false,
+            scope: "Standalone arithmetic preview only; no real data or vote, trust, application, chain, or deployment changes."
+          };
+          writeFileSync(process.env.RUNNER_TEMP+"/rhogov-mre-browser-receipt.json", JSON.stringify(receipt,null,2)+"\n");
+          JS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rhogov-mre-browser-receipt
+          path: ${{ runner.temp }}/rhogov-mre-browser-receipt.json
+          if-no-files-found: error
