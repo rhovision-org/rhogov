@@ -217,7 +217,9 @@ if they were a member when it opened. The vote's contract takes a ballot from
 any key; the node counts only the group's: its members now, plus the list saved
 when the vote opened. That filter runs in the same on-chain query as the count,
 so anyone gets the same result. The one case it misses is someone who joined
-after the vote opened, voted, then left: their ballot stops counting.
+after the vote opened, voted, then left before it closed: their ballot stops
+counting. Closing the vote saves the list of everyone whose ballot counted, so
+people joining or leaving afterwards can't change a closed result.
 
 The opener can choose **Only today's members** instead: a fixed list. People who
 join later are added if nobody has voted yet, the next time the opener looks at
@@ -787,7 +789,7 @@ chose; there's no rhogov server, database or account.
 | **A balance of 0**, **Start community** greyed out, or "Not enough REV" | On the playground or testnet, press **Get test REV** on Account (on the testnet, [r-wallet](https://rhowallet.org)'s faucet works too). Elsewhere, ask someone to send you REV. |
 | **"This group is invite-only…"** | Ask one of its admins to invite you, by your name or your address from Account. |
 | **"No one in your communities is called …"** | Check the spelling (capitals count), or ask for their REV address and paste that instead. People are found by name across all the communities you've joined on that network, once they have a name. |
-| **"This vote isn't open to you"** | You joined after the vote opened. Ask whoever opened it to add you. |
+| **"This vote isn't open to you"** | The vote is open to the group's members only, or to a fixed list. Join the group; if the vote has a fixed list, ask whoever opened it to add you. |
 | **"No name yet"** | That person hasn't set a name, or hasn't had the REV for the one small deploy it takes; their name appears once they do. Every person's address is one click away with the ⧉ copy button beside their name. |
 | **"Jim (unclaimed)"** or **"Jim (2)"** | Someone else claimed that name in this community. *(unclaimed)* marks a name only typed when joining a group; *(2)* marks a second claim made at the same moment. |
 | **"“Name” is taken"** | Someone else in this community already uses that name. Choose another on **Account**. |
