@@ -51,6 +51,7 @@ test("people outside a council can't move its voting power or its votes", async 
   await dave.cast("posed", ["Yes"]);
   await alice.cast("posed", ["No"]);
   await open(page, decision("council-real", "posed"));
+  await expect(page.getByText("isn't a member of Real council")).toBeVisible();
   await expect(score(page, "No")).toHaveText("80%");
   await expect(score(page, "Yes")).toHaveText("0%");
 

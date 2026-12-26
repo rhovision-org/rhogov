@@ -27,6 +27,10 @@ const ordinaryIssueHref = (gid: string, iid: string) => `/v/${encodeURIComponent
 export const issueHref = (gid: string, iid: string) =>
   isCouncilId(gid) ? `/c/${encodeURIComponent(gid)}/d/${encodeURIComponent(iid)}` : ordinaryIssueHref(gid, iid);
 
+/** Any key can open a vote under a group's name, so its page says when the opener isn't a member. */
+export const NotAMember = ({ group }: { group: string }) =>
+  <p class="callout warn small">The person who opened this isn't a member of {group}.</p>;
+
 export function IssueCard({ i, g }: { i: Issue; g?: Group }) {
   if (needsCharterIssueView(i.title, i.id)) {
     // Charter cards never present a plain Issue/4 winner or solicit generic votes.
@@ -370,6 +374,7 @@ function IssueView({ i, g, out, about, wiki }: { i: Issue; g: Group; out: Outcom
         <span>· {i.mode === "ranked" ? "Ranked choice" : "Approval voting"}</span>
         <span>· {Object.keys(i.ballots).length} of {i.voters.length} voted</span>
       </div>
+      {!isMemberOf(g, i.by) && <NotAMember group={g.name} />}
       {about && <div class="card soft" style={{ marginBottom: "1rem" }}><Markdown text={about} /></div>}
       <WikiIssuePanel key={G.c.issue + ":" + i.id + ":" + (wiki?.contentHash ?? "")} issue={i} background={about} document={wiki} />
       {lateRoll.length > 0 && (

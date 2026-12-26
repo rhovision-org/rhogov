@@ -220,6 +220,9 @@ opener when people are waiting. You can change your vote any time until voting
 closes. Anyone can **suggest another option** while
 it's open.
 
+The chain lets anyone open a vote under a group's name. If whoever opened a vote
+isn't a member of the group, the vote's page says so.
+
 **Results.** The **Standing so far** panel shows each option's support and the
 current leader. The node itself does the counting: nobody (not the person who
 opened the vote, not this app) tallies votes by hand. Open **Who voted, and with
