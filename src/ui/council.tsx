@@ -15,7 +15,7 @@ import { Gov, type Group, type Issue, asksId, isMemberOf, isPending, makeId, pen
 import { displayName, gov, learnListed, myAddr } from "../state";
 import { ApproveModal, DeclineInvitation, DelegateModal, learnFrom, useV4 } from "./groups";
 import { Addr, Info, Loading, Modal, PersonField, act, go, href, nameOf, useAsync, usePeopleFilter } from "./kit";
-import { Ballot } from "./votes";
+import { Ballot, NotAMember } from "./votes";
 import { Markdown } from "./markdown";
 import { WikiImport, WikiIssuePanel } from "./fedwiki";
 import { wikiIssueId, wikiOpenCall, readWikiAttachment, saveWikiSnapshot, wikiProposalDefaults, type ImportedWiki } from "../fedwiki-io";
@@ -757,6 +757,7 @@ function Decision({ d, i, args, results, wiki }: { d: CouncilData; i: Issue; arg
       <div class="topline"><span class="crumbs"><a href="#/councils">Councils</a> › <a href={`#${cHref(d.group.id)}`}>{d.group.name}</a> ›</span></div>
       <h1>{i.title}</h1>
       <div class="small muted">Facilitated by {nameOf(i.by)}</div>
+      {!d.participants.includes(i.by) && <NotAMember group={d.group.name} />}
 
       <div class="row section" style={{ gap: ".4rem", marginTop: "1rem" }} aria-label="Phases">
         {PHASES.map((p, k) => (
