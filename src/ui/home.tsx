@@ -1,5 +1,5 @@
 // home.tsx — what needs you now.
-import { type Group, type Issue, isMemberOf, membershipStatus } from "../chain/gov";
+import { type Group, type Issue, canVoteOn, isMemberOf, membershipStatus } from "../chain/gov";
 import { resolveNames } from "../chain/profile";
 import { active, displayName, gov, learnListed, listedName, myAddr, notePublished } from "../state";
 import { NAME_NEEDS, nameProblem } from "./name-sync";
@@ -39,7 +39,7 @@ export function HomeScreen() {
       {!a.data && <LastKnownMemberships />}
       <Loading a={a}>{() => {
         const { groups, mine, issues, polls, inbox, bal } = a.data!;
-        const needs = issues.filter(([i]) => i.status === "open" && (i.voters.includes(me) || i.guests.includes(me)) && !i.ballots[me]);
+        const needs = issues.filter(([i, g]) => i.status === "open" && canVoteOn(i, g, me) && !i.ballots[me]);
         const openOthers = issues.filter(([i]) => i.status === "open" && !needs.some(([x]) => x.id === i.id));
         const invites = groups.filter((g) => membershipStatus(g, me) === "invited");
         const asks = groups.filter((g) => membershipStatus(g, me) === "asked");
