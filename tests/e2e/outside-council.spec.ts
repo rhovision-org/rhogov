@@ -1,5 +1,5 @@
-// The Issue contract gives an id to whoever opens it first and lets the opener pick
-// who takes part. Neither may move a council's voting power or pass for its decision.
+// The Issue contract lets whoever opens a vote pick who takes part. In a council,
+// only the council's people count.
 import { expect, type Page } from "@playwright/test";
 import { Gov } from "../../src/chain/gov";
 import { revAddressOf } from "../../src/chain/keys";
@@ -7,7 +7,7 @@ import { parseInvite } from "../../src/state";
 import { test } from "./fixtures";
 import { KEYS, onboard, open, person, settle, startCommunity } from "./helpers";
 
-test("people outside a council can't move its voting power or its decisions", async ({ browser }) => {
+test("people outside a council can't move its voting power or its votes", async ({ browser }) => {
   const page = await person(browser, "Alice");
   await onboard(page, "Alice");
   const c = parseInvite(await startCommunity(page, "Harbour"))!;
@@ -45,28 +45,17 @@ test("people outside a council can't move its voting power or its decisions", as
   await open(page, "#/c/council-real/power");
   await expect(page.getByText("The median of 1 participant estimate.")).toBeVisible();
 
-  // 2. Dave opened the estimate before the council did, and lists himself.
-  await council("council-late", "Late council");
-  await dave.openIssue("council-late.weights", "council-late", "Dave decides", "estimate", ["council-late.users", "council-late.dev"], [A, B, D]);
-  await dave.cast("council-late.weights", ["council-late.users=0", "council-late.dev=100"]);
-  await open(page, decision("council-late"));
-  await expect(page.getByText("opened by someone who isn't in it")).toBeVisible();
-  await expect(score(page, "North")).toHaveText("50%");
-  await expect(score(page, "South")).toHaveText("50%");
-  await open(page, "#/c/council-late");
-  await expect(page.getByText(/Facilitated by you/i)).toBeVisible();
-  await expect(page.getByText("Dave decides")).toHaveCount(0);
-
-  // 3. A decision Dave opened under the council's id, reached by its link.
+  // 2. A decision Dave opened under the council's id, with himself on the roll.
   await dave.openIssue("posed", "council-real", "Give Dave the berth?", "approval", ["Yes", "No"], [A, D]);
-  await dave.proposeTerm("posed", `{"phase": "vote"}`);
-  await alice.cast("posed", ["Yes"]);
+  await dave.proposeTerm("posed", `{"phase": "vote", "hold": true}`);
+  await dave.cast("posed", ["Yes"]);
+  await alice.cast("posed", ["No"]);
   await open(page, decision("council-real", "posed"));
-  await expect(page.getByText("isn't a member of Real council")).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Not counted" })).toBeVisible();
-  await expect(page.getByText("Results by stakeholder group")).toHaveCount(0);
-  await expect(page.getByRole("heading", { name: "Your vote" })).toHaveCount(0);
-  // The same decision under another council's address isn't that council's either.
+  await expect(score(page, "No")).toHaveText("80%");
+  await expect(score(page, "Yes")).toHaveText("0%");
+
+  // 3. A decision belongs to one council, whatever address it is opened from.
+  await council("council-late", "Late council");
   await open(page, decision("council-late", "posed"));
   await expect(page.getByText("This decision doesn't exist.")).toBeVisible();
 });

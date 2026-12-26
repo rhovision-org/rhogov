@@ -3,7 +3,7 @@
 import { useState } from "preact/hooks";
 import {
   type ChamberResult, type Council, type PhaseId, PHASES, STAKEHOLDERS, approvalShare, argsIssueId, chamberBallots,
-  chamberId, chamberPower, combine, councilMembers, councilWeights, councilsOf, decodeArg, encodeArg, estimateBallot, isAuxIssue, parseEstimate, weightsIssueId,
+  chamberId, chamberPower, combine, councilsOf, decodeArg, encodeArg, estimateBallot, isAuxIssue, parseEstimate, weightsIssueId,
   approvals,
 } from "../chain/council";
 import { phaseOf } from "../chain/gates";
@@ -11,11 +11,11 @@ import {
   type Built, type CouncilCharter, type CouncilSpec, type Definition, type Placement, RHOLO_TEMPLATE, VOLUNTARY_CHARTER, checkDefinition, councilIdOf, definitionIssueId,
   exportDefinition, groupCalls, issueCalls, laterUnder, readPlacement, sourceOf,
 } from "../chain/definition";
-import { Gov, type Group, type Issue, asksId, isMemberOf, isPending, makeId, openedInside, pendingOf, q, qList, qSet, READER_RULE } from "../chain/gov";
+import { Gov, type Group, type Issue, asksId, isMemberOf, isPending, makeId, pendingOf, q, qList, qSet } from "../chain/gov";
 import { displayName, gov, learnListed, myAddr } from "../state";
 import { ApproveModal, DeclineInvitation, DelegateModal, learnFrom, useV4 } from "./groups";
 import { Addr, Info, Loading, Modal, PersonField, act, go, href, nameOf, useAsync, usePeopleFilter } from "./kit";
-import { Ballot, OutsideNote, OutsideVotes } from "./votes";
+import { Ballot } from "./votes";
 import { Markdown } from "./markdown";
 import { WikiImport, WikiIssuePanel } from "./fedwiki";
 import { wikiIssueId, wikiOpenCall, readWikiAttachment, saveWikiSnapshot, wikiProposalDefaults, type ImportedWiki } from "../fedwiki-io";
@@ -33,11 +33,7 @@ const pct = (x: number) => `${Math.round(x * 100)}%`;
 
 interface CouncilData extends Council {
   weights: Issue | null;
-  /** Something is stored under the estimate's id, but it isn't an estimate the council opened, so it isn't used. */
-  strayWeights: boolean;
   decisions: Issue[];
-  /** Opened under the council's id by someone who isn't in it. */
-  outside: Issue[];
   participants: string[];
   /** Where it sits in a structure loaded from a definition; null for a council made with the New council form. */
   placement: Placement | null;
@@ -50,7 +46,7 @@ interface CouncilData extends Council {
 function builtOf(c: Council, issues: Issue[]): Built & { placement: Placement | null } {
   const placement = readPlacement(issues.find((i) => i.id === definitionIssueId(c.group.id))?.title);
   return {
-    cid: c.group.id, name: c.group.name, purpose: councilWeights(c, issues)?.title ?? "",
+    cid: c.group.id, name: c.group.name, purpose: issues.find((i) => i.id === weightsIssueId(c.group.id))?.title ?? "",
     parent: placement?.parent ?? null, placement,
     chambers: c.chambers.map((ch) => ({ id: ch.id, name: ch.name, policy: ch.policy })),
   };
@@ -68,15 +64,11 @@ async function loadCouncil(cid: string): Promise<CouncilData | null> {
   const built = await Promise.all(all.map(async (x) => builtOf(x, x.group.id === cid ? issues : await G.issues(x.group.id).catch(() => [] as Issue[]))));
   const placement = built.find((b) => b.cid === cid)!.placement;
   const source = built.find((b) => b.cid === placement?.source)?.placement?.def;
-  const members = councilMembers(c.group, c.chambers);
-  const participants = [...new Set(members.map((m) => m.addr))];
-  const weights = councilWeights(c, issues);
+  const participants = [...new Set([...c.group.members, ...c.chambers.flatMap((ch) => ch.members)].map((m) => m.addr))];
   return {
     ...c,
-    weights,
-    strayWeights: !weights && issues.some((i) => i.id === weightsIssueId(cid)),
-    decisions: issues.filter((i) => !isAuxIssue(i.id) && openedInside(i, members)).reverse(),
-    outside: issues.filter((i) => !isAuxIssue(i.id) && !openedInside(i, members)).reverse(),
+    weights: issues.find((i) => i.id === weightsIssueId(cid)) ?? null,
+    decisions: issues.filter((i) => !isAuxIssue(i.id)).reverse(),
     participants,
     placement,
     charter: placement?.charter ?? source?.charter,
@@ -85,12 +77,12 @@ async function loadCouncil(cid: string): Promise<CouncilData | null> {
 }
 
 /** The facilitator's record on a decision: phase, and at the end the decision of record. */
-function recordOf(i: Issue): { phase: PhaseId; hold: boolean; rationale?: string; actions?: string[]; winner?: string | null; scores?: Record<string, number>; rule?: string } {
+function recordOf(i: Issue): { phase: PhaseId; hold: boolean; rationale?: string; actions?: string[]; winner?: string | null; scores?: Record<string, number> } {
   if (i.consent) return { phase: i.consent.closed ? "decided" : "vote", hold: true, winner: i.consent.outcome === "safe-enough-to-try" ? i.consent.proposal : null };
   const r = i.results[i.by];
   const m = r && typeof r === "object" && !Array.isArray(r) ? (r as Record<string, any>) : {};
   const phase = (PHASES.some((p) => p.id === m.phase) ? m.phase : i.status === "closed" ? "decided" : "deliberate") as PhaseId;
-  return { phase, hold: m.hold === true, rationale: m.rationale, actions: Array.isArray(m.actions) ? m.actions.map(String) : undefined, winner: m.winner ?? null, scores: m.scores, rule: typeof m.rule === "string" ? m.rule : undefined };
+  return { phase, hold: m.hold === true, rationale: m.rationale, actions: Array.isArray(m.actions) ? m.actions.map(String) : undefined, winner: m.winner ?? null, scores: m.scores };
 }
 
 // --- list ------------------------------------------------------------------------------
@@ -104,7 +96,7 @@ export function CouncilsScreen() {
     const cs = councilsOf(groups);
     const extra = await Promise.all(cs.map(async (c) => {
       const issues = await G.issues(c.group.id).catch(() => [] as Issue[]);
-      return { c, purpose: councilWeights(c, issues)?.title ?? "", open: issues.filter((i) => !isAuxIssue(i.id) && i.status !== "closed" && openedInside(i, councilMembers(c.group, c.chambers))).length };
+      return { c, purpose: issues.find((i) => i.id === weightsIssueId(c.group.id))?.title ?? "", open: issues.filter((i) => !isAuxIssue(i.id) && i.status !== "closed").length };
     }));
     return extra;
   }, [G.c.group]);
@@ -592,13 +584,6 @@ function Stakeholders({ d }: { d: CouncilData }) {
   );
 }
 
-/** Why every group has equal power although an estimate exists. */
-function StrayWeights() {
-  return (
-    <p class="callout warn small">The voting-power estimate stored for this council was opened by someone who isn't in it, or isn't an estimate, so it isn't used and every group has equal power. If a facilitator opened it and has since left, their rejoining brings the estimates back.</p>
-  );
-}
-
 function PowerPanel({ d }: { d: CouncilData }) {
   const G = gov.value!;
   const me = myAddr.value;
@@ -613,7 +598,6 @@ function PowerPanel({ d }: { d: CouncilData }) {
     <div class="grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))", alignItems: "start" }}>
       <div class="card">
         <h2>Current voting power</h2>
-        {d.strayWeights && <StrayWeights />}
         <p class="muted small">{power.estimators ? `The median of ${power.estimators} participant estimate${power.estimators > 1 ? "s" : ""}.` : "Nobody has estimated yet, so every group has equal power."}</p>
         {d.chambers.map((ch) => (
           <div class="result"><span class="opt">{ch.name}</span><div class="bar"><span style={{ width: pct(power.share[ch.id]) }} /></div><b class="small">{pct(power.share[ch.id])}</b></div>
@@ -669,7 +653,6 @@ function Decisions({ d }: { d: CouncilData }) {
           </div>
         );
       })}
-      <OutsideVotes issues={d.outside} g={d.group} />
       {creating && <NewDecisionModal d={d} onClose={() => setCreating(false)} />}
     </div>
   );
@@ -733,9 +716,6 @@ function DecisionScreen({ d, iid }: { d: CouncilData; iid: string }) {
     if (screen.kind !== "ordinary") return screen;
     const { i, args } = screen;
     if (i.gid !== d.group.id) return { kind: "missing" } as const;
-    // Any key can open a decision under the council's id and pick who votes in it,
-    // so it gets no tally, gates or ballot here, however the page was reached.
-    if (!d.participants.includes(i.by)) return { kind: "outside", i, args } as const;
     const side = await G.issue(wikiIssueId(iid)).catch(() => null);
     const results: ChamberResult[] = await Promise.all(d.chambers.map(async (ch) => {
       const b = chamberBallots(ch, i.ballots);
@@ -749,28 +729,8 @@ function DecisionScreen({ d, iid }: { d: CouncilData; iid: string }) {
       const screen = a.data;
       if (!screen || screen.kind === "missing") return <div class="empty">This decision doesn't exist.</div>;
       if (screen.kind === "charter") return <div class="empty">Charter proposals use the read-only issue view. {screen.i.gid && <a href={href("v", screen.i.gid, screen.i.id)}>Open charter status</a>}</div>;
-      if (screen.kind === "outside") return <OutsideDecision d={d} i={screen.i} args={screen.args} />;
       return <Decision d={d} i={screen.i} args={screen.args} results={screen.results} wiki={screen.wiki} />;
     }}</Loading>
-  );
-}
-
-/** A decision nobody now in the council opened: what it says and what was recorded, and nothing counted. */
-function OutsideDecision({ d, i, args }: { d: CouncilData; i: Issue; args: Issue | null }) {
-  const rec = recordOf(i);
-  return (
-    <div>
-      <div class="topline"><span class="crumbs"><a href="#/councils">Councils</a> › <a href={`#${cHref(d.group.id)}`}>{d.group.name}</a> ›</span></div>
-      <h1>{i.title}</h1>
-      <div class="small muted">Opened by {nameOf(i.by)}</div>
-      <OutsideNote name={d.group.name} />
-      {args?.title && args.title !== i.title && <div class="card soft section"><b>Background</b><Markdown text={args.title} /></div>}
-      <div class="section card">
-        <h2>Not counted</h2>
-        <p>Votes here aren't combined into a result for {d.group.name}. The options are: {i.options.join(", ")}.</p>
-        {rec.phase === "decided" && <p class="small muted">{nameOf(i.by)} recorded: <b>{rec.winner ?? "no decision"}</b>.{rec.rationale ? ` ${rec.rationale}` : ""} If they were in the council when they recorded it, that record still stands.</p>}
-      </div>
-    </div>
   );
 }
 
@@ -845,7 +805,7 @@ function Decision({ d, i, args, results, wiki }: { d: CouncilData; i: Issue; arg
         </div>
       )}
 
-      {!i.consent && (ph.phase === "vote" || ph.phase === "decided") && <StakeholderResults i={i} results={results} power={power} total={total} stray={d.strayWeights} />}
+      {!i.consent && (ph.phase === "vote" || ph.phase === "decided") && <StakeholderResults i={i} results={results} power={power} total={total} />}
 
       {!i.consent && facilitator && !closed && (
         <div class="section card">
@@ -947,7 +907,7 @@ function Deliberation({ i, args, open }: { i: Issue; args: Issue | null; open: b
   );
 }
 
-function StakeholderResults({ i, results, power, total, stray }: { i: Issue; results: ChamberResult[]; power: ReturnType<typeof chamberPower>; total: ReturnType<typeof combine>; stray: boolean }) {
+function StakeholderResults({ i, results, power, total }: { i: Issue; results: ChamberResult[]; power: ReturnType<typeof chamberPower>; total: ReturnType<typeof combine> }) {
   const max = Math.max(0.0001, ...Object.values(total.score));
   const votes = approvals(i.options, i.ballots);
   const voters = Object.keys(i.ballots).length;
@@ -955,7 +915,6 @@ function StakeholderResults({ i, results, power, total, stray }: { i: Issue; res
   return (
     <div class="section card">
       <h2>Results by stakeholder group</h2>
-      {stray && <StrayWeights />}
       {total.winner ? <div class="callout" style={{ marginBottom: ".8rem" }}>Leading overall: <b>{total.winner}</b></div>
         : total.tie.length ? <div class="callout warn" style={{ marginBottom: ".8rem" }}>Tied: {total.tie.join(", ")}</div> : null}
       {i.options.map((o) => (
@@ -984,7 +943,7 @@ function StakeholderResults({ i, results, power, total, stray }: { i: Issue; res
           </div>
         ))}
       </div>
-      <Info title="How the node counts each group">Within each stakeholder group the node computes trust levels, applies censures, resolves delegation (only to members of the same group) and weighs each ballot by <span class="mono">rho:gov:*</span> — over that group's members' ballots only. If you're in several groups, your ballot counts in each. Only estimates by people in the council now are used, and only a group's own members can hand a vote over in it (rule <span class="mono">{READER_RULE}</span>). The combination across groups is the weighted sum above, from public data anyone can recompute.</Info>
+      <Info title="How the node counts each group">Within each stakeholder group the node computes trust levels, applies censures, resolves delegation (only to members of the same group) and weighs each ballot by <span class="mono">rho:gov:*</span> — over that group's members' ballots only. If you're in several groups, your ballot counts in each. The combination across groups is the weighted sum above, from public data anyone can recompute.</Info>
     </div>
   );
 }
@@ -999,7 +958,7 @@ function RecordModal({ i, total, onClose }: { i: Issue; total: ReturnType<typeof
     const scores = `{${Object.entries(total.score).map(([k, v]) => `${q(k)}: ${Math.round(v * 1000)}`).join(", ")}}`;
     const acts = qList(actions.split("\n").map((x) => x.trim()).filter(Boolean));
     await act("Recording the decision", (t) => G.batch("issue", [
-      ["propose", [q(i.id), `{"phase": "decided", "winner": ${winner ? q(winner) : "Nil"}, "rationale": ${q(rationale.trim())}, "actions": ${acts}, "scores": ${scores}, "rule": ${q(READER_RULE)}}`]],
+      ["propose", [q(i.id), `{"phase": "decided", "winner": ${winner ? q(winner) : "Nil"}, "rationale": ${q(rationale.trim())}, "actions": ${acts}, "scores": ${scores}}`]],
       ["close", [q(i.id)]],
       ["close", [q(argsIssueId(i.id))]],
     ], t), {
@@ -1041,7 +1000,7 @@ function RecordView({ i, rec, args, canCommit }: { i: Issue; rec: ReturnType<typ
       {rec.actions && rec.actions.length > 0 && <><h3>Action items</h3><ul>{rec.actions.map((x) => <li>{x}</li>)}</ul></>}
       {rec.actions && rec.actions.length > 0 && <CouncilCommitments issue={i} actions={rec.actions} canOffer={canCommit} />}
       {dissent.length > 0 && <><h3>Recorded dissent</h3><ul class="small">{dissent.map((x) => <li>{x.text} <span class="muted">({endorse(x.raw)} endorsed)</span></li>)}</ul></>}
-      <p class="small muted">Recorded on chain by <Addr addr={i.by} avatar={false} /> from the voting power as it stood then{rec.rule ? <> (counting rule <span class="mono">{rec.rule}</span>)</> : ""}. The combination is recomputed from live membership, ratings and delegations, so it can read differently later with the record untouched — this is what the council decided. Ballots and arguments stay public for review.</p>
+      <p class="small muted">Recorded on chain by <Addr addr={i.by} avatar={false} /> from the voting power as it stood then. The combination is recomputed from live ratings and delegations, so it can read differently later with the record untouched — this is what the council decided. Ballots and arguments stay public for review.</p>
     </div>
   );
 }

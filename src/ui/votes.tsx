@@ -1,6 +1,6 @@
 // votes.tsx — issues: create, cast (approval or ranked), and see the node's weighted result.
 import { useEffect, useState } from "preact/hooks";
-import { type Gov, type Group, type Issue, type Outcome, isMemberOf, makeId, openedInside, q, qList, qSet, readRecord, READER_RULE } from "../chain/gov";
+import { type Gov, type Group, type Issue, type Outcome, isMemberOf, makeId, q, qList, qSet, readRecord } from "../chain/gov";
 import { gov, myAddr } from "../state";
 import { DelegateModal, learnFrom } from "./groups";
 import { aboutIssueId, isCouncilId } from "../chain/council";
@@ -27,29 +27,7 @@ const ordinaryIssueHref = (gid: string, iid: string) => `/v/${encodeURIComponent
 export const issueHref = (gid: string, iid: string) =>
   isCouncilId(gid) ? `/c/${encodeURIComponent(gid)}/d/${encodeURIComponent(iid)}` : ordinaryIssueHref(gid, iid);
 
-/** On a vote whose opener isn't in the group: what that means, before anyone relies on it. */
-export function OutsideNote({ name }: { name: string }) {
-  return (
-    <div class="callout warn small" style={{ marginBottom: "1rem" }}>
-      <b>Whoever opened this isn't a member of {name}.</b> Anyone can open a vote under a group's name and
-      choose who may vote in it, so don't take this as {name}'s decision. It may also be from a member who has since left.
-    </div>
-  );
-}
-
-/** Votes under this group's name that its members didn't open. */
-export function OutsideVotes({ issues, g }: { issues: Issue[]; g: Group }) {
-  if (!issues.length) return null;
-  return (
-    <details class="section">
-      <summary>Opened by people who aren't members ({issues.length})</summary>
-      <p class="muted small">Anyone can open a vote under a group's name. These aren't counted as {g.name}'s votes. One opened by a member who has since left is here too.</p>
-      <div class="stack">{issues.map((i) => <IssueCard i={i} g={g} outside />)}</div>
-    </details>
-  );
-}
-
-export function IssueCard({ i, g, outside }: { i: Issue; g?: Group; outside?: boolean }) {
+export function IssueCard({ i, g }: { i: Issue; g?: Group }) {
   if (needsCharterIssueView(i.title, i.id)) {
     // Charter cards never present a plain Issue/4 winner or solicit generic votes.
     return (
@@ -76,7 +54,7 @@ export function IssueCard({ i, g, outside }: { i: Issue; g?: Group; outside?: bo
         {g && <span>{g.name}</span>}
         <span>{i.mode === "ranked" ? "Ranked choice" : "Approval"}</span>
         <span>{Object.keys(i.ballots).length}/{i.voters.length} voted</span>
-        {i.status === "open" && onRoll && (voted ? <span class="badge accent">You voted</span> : !outside && <span class="badge warn">Your vote is needed</span>)}
+        {i.status === "open" && onRoll && (voted ? <span class="badge accent">You voted</span> : <span class="badge warn">Your vote is needed</span>)}
         {i.status === "closed" && typeof recorded === "string" && <span>Result: <b>{recorded}</b></span>}
       </div>
     </div>
@@ -370,7 +348,7 @@ function IssueView({ i, g, out, about, wiki }: { i: Issue; g: Group; out: Outcom
       // (only the ballots freeze), so a record that gets compared against the live
       // tally later starts reading as wrong with nobody having touched it (RT-13).
       const weights = Object.entries(out.weights);
-      const term = `{"winner": ${out.winner ? q(out.winner) : "Nil"}, "weight": ${weights.reduce((x, [, w]) => x + w, 0)}, "ballots": ${Object.keys(out.ballots).length}, "weights": {${weights.map(([a, w]) => `${q(a)}: ${w}`).join(", ")}}, "rule": ${q(READER_RULE)}}`;
+      const term = `{"winner": ${out.winner ? q(out.winner) : "Nil"}, "weight": ${weights.reduce((x, [, w]) => x + w, 0)}, "ballots": ${Object.keys(out.ballots).length}, "weights": {${weights.map(([a, w]) => `${q(a)}: ${w}`).join(", ")}}}`;
       await act("Recording the result", (t) => G.proposeTerm(i.id, term, t), {
         risk: "irreversible",
         key: `propose:${i.id}`,
@@ -392,7 +370,6 @@ function IssueView({ i, g, out, about, wiki }: { i: Issue; g: Group; out: Outcom
         <span>· {i.mode === "ranked" ? "Ranked choice" : "Approval voting"}</span>
         <span>· {Object.keys(i.ballots).length} of {i.voters.length} voted</span>
       </div>
-      {!openedInside(i, g.members) && <OutsideNote name={g.name} />}
       {about && <div class="card soft" style={{ marginBottom: "1rem" }}><Markdown text={about} /></div>}
       <WikiIssuePanel key={G.c.issue + ":" + i.id + ":" + (wiki?.contentHash ?? "")} issue={i} background={about} document={wiki} />
       {lateRoll.length > 0 && (
@@ -566,7 +543,7 @@ function Results({ i, out }: { i: Issue; out: Outcome }) {
               <div>
                 Recorded by {nameOf(by)}: <b>{rec.winner ?? "no winner"}</b>{" "}
                 {rec.frozen
-                  ? <span class="muted">— the node's tally at the moment it closed{rec.ballots !== undefined ? `, over ${rec.ballots} ballot${rec.ballots === 1 ? "" : "s"} weighing ${rec.weight ?? 0}` : ""}{rec.rule ? `, under rule ${rec.rule}` : ""}</span>
+                  ? <span class="muted">— the node's tally at the moment it closed{rec.ballots !== undefined ? `, over ${rec.ballots} ballot${rec.ballots === 1 ? "" : "s"} weighing ${rec.weight ?? 0}` : ""}</span>
                   : <span class="muted">— recorded before rhogov kept the weights it was taken over</span>}
                 {rec.winner === out.winner
                   ? <span class="badge accent">matches the node's tally</span>
@@ -576,13 +553,13 @@ function Results({ i, out }: { i: Issue; out: Outcome }) {
           })}
           {recorded.some(([, r]) => readRecord(r).winner !== out.winner) && (
             <p class="muted" style={{ marginTop: ".4rem" }}>
-              A difference here is not evidence of tampering. Only the ballots freeze when a vote closes; trust, disputes and delegations keep moving, and people leave, so the node's tally can read differently later with nobody having touched the record. The record is the node's answer at the moment it closed, over the weights kept with it, and that is what decided.
+              A difference here is not evidence of tampering. Only the ballots freeze when a vote closes; trust, disputes and delegations keep moving, so the node's tally can read differently later with nobody having touched the record. The record is the node's answer at the moment it closed, over the weights kept with it, and that is what decided.
             </p>
           )}
         </div>
       )}
       <Info title="How the node counts these votes">
-        Nobody counts these votes by hand — not the opener, not this app. The ballots, delegations and trust ratings are public facts in the Group and Issue contracts. This page leaves out delegations from anyone who isn't in the group now (rule <span class="mono">{READER_RULE}</span>), and asks the node to run its built-in functions over them (<span class="mono">trustLevels → censure → resolveWeights → tally</span>). Anyone can repeat the same query and must get the same answer. A recorded result is a claim by whoever recorded it: closing a vote records the node's answer and the weights it was taken over, so the record can be checked against the weights on chain rather than against whatever the tally says today.
+        Nobody counts these votes by hand — not the opener, not this app. The ballots, delegations and trust ratings are public facts in the Group and Issue contracts, and this page asks the node to run its built-in functions over them (<span class="mono">trustLevels → censure → resolveWeights → tally</span>). Anyone can repeat the same query and must get the same answer. A recorded result is a claim by whoever recorded it: closing a vote records the node's answer and the weights it was taken over, so the record can be checked against the weights on chain rather than against whatever the tally says today.
       </Info>
     </div>
   );

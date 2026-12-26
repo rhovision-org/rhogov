@@ -66,14 +66,12 @@ export async function readWikiSupermajority(c: Community, iid: string, node = ne
   const chamberIds = isCouncilId(cid) ? ids.filter(id => isChamberOf(cid, id)).sort() : [cid];
   if (!chamberIds.length) throw new Error("Missing stakeholder chambers");
   const scopes = await Promise.all(chamberIds.map(id => id === cid ? parent : group(id)));
-  const inside = [...new Set([parent, ...scopes].flatMap(g => g.members.map(m => m.addr)))];
-  if (!inside.includes(issue.by)) throw new Error("Issue was not opened by a current member");
   let powers: Record<string, number> = { [cid]: 1 };
   if (isCouncilId(cid)) {
     const w = map(await read(c.issue, "issueOf", [q(weightsIssueId(cid))]));
     if (w.gid !== cid || w.mode !== "estimate") throw new Error("Invalid chamber estimate issue");
     ballots(w.ballots);
-    if (!inside.includes(w.by)) throw new Error("Chamber estimate issue was not opened by a council member");
+    const inside = [parent, ...scopes].flatMap(g => g.members.map(m => m.addr));
     const power = chamberPower(chamberIds, toIssue(weightsIssueId(cid), w as RhoValue), inside);
     // Use unnormalized median powers to avoid a second normalization of rounded
     // shares; equivalent mathematically to the existing council convention.

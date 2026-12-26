@@ -45,21 +45,6 @@ async function gate(term: string, t?: Tick): Promise<void> {
 }
 
 /**
- * Which rule this reader applies when it decides whose rows count. The contracts
- * store some rows from anyone, so two readers can differ; a record made at close
- * names the rule it was made under.
- *
- * current-members/1: judged against the members at the block being read, a vote
- * is the group's when its opener is a member, a delegation counts when its giver
- * is, and a council's estimate counts when its author is. This is live standing:
- * someone leaving changes it, including for a vote already closed. The record
- * kept at close is what decided, and it doesn't move.
- *
- * Change what is counted, change the number.
- */
-export const READER_RULE = "rhogov/current-members/1";
-
-/**
  * A recorded result, read back from an Issue's `results`.
  *
  * Closing a vote records the node's answer *and* the weights it was taken over, so the
@@ -68,14 +53,13 @@ export const READER_RULE = "rhogov/current-members/1";
  * delegations keep moving afterwards. Records made before that are a bare winner
  * string; both shapes are understood, and neither is guessed at.
  */
-export function readRecord(r: RhoValue): { winner: string | null; weight?: number; ballots?: number; rule?: string; frozen: boolean } {
+export function readRecord(r: RhoValue): { winner: string | null; weight?: number; ballots?: number; frozen: boolean } {
   if (r && typeof r === "object" && !Array.isArray(r) && "winner" in (r as Record<string, RhoValue>)) {
     const m = r as Record<string, RhoValue>;
     return {
       winner: m.winner == null ? null : String(m.winner),
       weight: typeof m.weight === "number" ? m.weight : undefined,
       ballots: typeof m.ballots === "number" ? m.ballots : undefined,
-      rule: typeof m.rule === "string" ? m.rule : undefined,
       frozen: true,
     };
   }
@@ -166,8 +150,6 @@ export interface Issue {
   by: string;
   status: "open" | "locked" | "closed";
   mode: "approval" | "ranked";
-  /** The mode as the contract holds it, which may also be "estimate", "args", "about" or "definition". */
-  storedMode?: string;
   options: string[];
   /** Native public options, before client-projected sealed reveals. */
   publicOptions?: string[];
@@ -358,7 +340,6 @@ export function toIssue(id: string, raw: RhoValue): Issue | null {
     by: String(i.by ?? ""),
     status: i.status === "closed" ? "closed" : i.status === "locked" ? "locked" : "open",
     mode: i.mode === "ranked" ? "ranked" : "approval",
-    ...(typeof i.mode === "string" ? { storedMode: i.mode } : {}),
     options, publicOptions,
     voters: keys(i.voters),
     guests: keys(i.guests),
@@ -502,13 +483,6 @@ export const NAMES_GID = "~names";
 /** A group's request list (see Gov.askToJoin). Ids starting with "~" are never shown as groups. */
 export const ASKS_PREFIX = "~asks:";
 export const asksId = (gid: string) => ASKS_PREFIX + gid;
-
-/**
- * Whether a vote was opened by someone in the group. The Issue contract lets any
- * key open one under any group's id, so the opener is what makes it the group's.
- * It compares with today's members: an opener who has since left reads as outside.
- */
-export const openedInside = (i: Issue, members: { addr: string }[]) => members.some((m) => m.addr === i.by);
 
 /** Asked to join and not yet let in: not a member, and (invite-only) not yet invited. */
 export const pendingOf = (g: Group) => g.asked.filter((a) => !isMemberOf(g, a) && !g.invited.includes(a));

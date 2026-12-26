@@ -29,7 +29,7 @@
 //     ballots — anyone can recompute it);
 //   - the combined score: Σ chamber power × chamber's weighted approval share.
 
-import { type Group, type Issue, type Outcome, openedInside, pendingOf } from "./gov";
+import { type Group, type Issue, type Outcome, pendingOf } from "./gov";
 
 export const COUNCIL_PREFIX = "council-";
 export const isCouncilId = (id: string) => id.startsWith(COUNCIL_PREFIX) && !id.includes(".");
@@ -67,18 +67,6 @@ export function councilsOf(groups: Group[]): Council[] {
     chambers: groups.filter((c) => isChamberOf(g.id, c.id)).sort((a, b) => a.name.localeCompare(b.name)),
   }));
 }
-
-/** Everyone in a council: its own group and each of its stakeholder groups. */
-export const councilMembers = (council: Group, groups: Group[]) =>
-  [council, ...groups.filter((c) => isChamberOf(council.id, c.id))].flatMap((g) => g.members);
-
-/**
- * The council's voting-power estimate, or null when the one stored under its id
- * isn't an estimate the council opened. An issue id goes to whoever opens it first, so the id
- * alone doesn't say who is behind it: the opener picks who may estimate.
- */
-export const councilWeights = (c: Council, issues: Issue[]): Issue | null =>
-  issues.find((i) => i.id === weightsIssueId(c.group.id) && i.gid === c.group.id && i.storedMode === "estimate" && openedInside(i, councilMembers(c.group, c.chambers))) ?? null;
 
 // --- chamber power -----------------------------------------------------------
 
@@ -122,8 +110,8 @@ export interface Power {
  * a ballot still counts for the chambers it names, and the chamber's median is
  * taken over the ballots that do name it. An explicit "<id>=0" is a 0.
  *
- * Only estimates by `members`, the council's people today, count (READER_RULE):
- * the roll is whatever the opener listed, and it keeps people who have left.
+ * Only the council's own people set its voting power, so only estimates by
+ * `members` count: the roll is whatever the opener listed.
  */
 export function chamberPower(chambers: string[], weightsIssue: Issue | null, members: string[]): Power {
   const inside = new Set(members);
