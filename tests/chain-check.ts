@@ -19,8 +19,9 @@ const KEYS = {
   alice: "0b60b3ffcc43a607e037c3da3c1ed366261d742288abdf92d53cf80b9e3cf98f",
   bob: "13487106542b1c1472c4af4bf29031ecbad42464a82e38b6f0e18a09bbf54f12",
   carol: "babf57fd43a2c5b46596fa24f20e7f4b7892f66c5d0413f146cac2b9ce9ea902",
+  dave: "7707a3e05728428b7a2f4464169eeb3436ea5eda112a4c4a97685d2651bf9895",
 };
-const A = revAddressOf(KEYS.alice), B = revAddressOf(KEYS.bob), C = revAddressOf(KEYS.carol);
+const A = revAddressOf(KEYS.alice), B = revAddressOf(KEYS.bob), C = revAddressOf(KEYS.carol), D = revAddressOf(KEYS.dave);
 let pass = 0, fail = 0;
 const ok = (label: string, cond: boolean, detail?: unknown) => {
   if (cond) pass++; else fail++;
@@ -38,7 +39,7 @@ console.log();
 ok("install three contracts", /^rho:id:/.test(uris.inbox) && /^rho:id:/.test(uris.group) && /^rho:id:/.test(uris.issue), uris);
 const c: Community = { name: "test", node: NODE, chain: genesis, ...uris };
 const as = (k: keyof typeof KEYS) => new Gov(c, () => KEYS[k]);
-const alice = as("alice"), bob = as("bob"), carol = as("carol");
+const alice = as("alice"), bob = as("bob"), carol = as("carol"), dave = as("dave");
 
 const gid = makeId("Garden club");
 await alice.createGroup(gid, "Garden club", "open");
@@ -155,6 +156,25 @@ ok("withdrawing a censure lifts it", !st.discredited.includes(B), st);
     JSON.stringify((await alice.polls())?.map((i) => i.id)) === JSON.stringify([lunch]) && (await alice.poll("not-a-poll")) === null);
   await expectErr("only its opener closes a poll", bob.close(lunch), /opened/);
 }
+
+// A vote open to everyone (Issue/6): any key can cast, and the group counts its own —
+// members now, plus whoever was on the list it opened with.
+ok("a fresh install supports votes open to everyone", await alice.supportsOpenToAll());
+const og = makeId("Choir");
+await alice.createGroup(og, "Choir", "open");
+await bob.join(og, "Bob");
+const oiid = makeId("Which carol");
+await alice.openIssue(oiid, og, "Which carol?", "approval", ["Silent Night", "Jingle Bells"], [A, B], undefined, true);
+ok("it is marked open to everyone", (await alice.issue(oiid))!.anyone === true);
+await bob.cast(oiid, ["Jingle Bells"]);
+await bob.leave(og);
+await carol.join(og, "Carol");
+await Promise.all([carol.cast(oiid, ["Jingle Bells"]), dave.cast(oiid, ["Silent Night"])]);
+out = await alice.outcome(og, oiid);
+ok("a member who joined after it opened votes without being added", !!out.ballots[C], out.ballots);
+ok("a member who left keeps the vote they had when it opened", !!out.ballots[B], out.ballots);
+ok("a non-member's ballot is stored but not counted", !!(await alice.issue(oiid))!.ballots[D] && !out.ballots[D], out.ballots);
+ok("the node's tally counts only those ballots", out.winner === "Jingle Bells", out);
 
 await bob.send(A, "note", { subject: "Hello", body: "Seeds arrive Tuesday" });
 const counts = await carol.inboxCounts(A);

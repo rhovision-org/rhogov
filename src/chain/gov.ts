@@ -130,6 +130,22 @@ export function membershipStatus(g: Group, addr: string | null): MembershipStatu
   return "none";
 }
 
+/**
+ * Whether `me` can cast a ballot that counts: on the vote's list (or a guest), or,
+ * on a group's vote open to everyone (Issue/6), a member of its group, since the
+ * group counts its members' ballots (standingProgram).
+ */
+export const canVoteOn = (i: Issue, g: Group | null | undefined, me: string | null) =>
+  !!me && (i.voters.includes(me) || i.guests.includes(me) || (i.anyone && !!g && isMemberOf(g, me)));
+/** Who can cast a ballot that counts, for "N of M voted": the vote's list, plus the group's members on a vote open to everyone. */
+export const eligibleOf = (i: Issue, g: Group | null | undefined): string[] =>
+  i.anyone && g ? [...new Set([...i.voters, ...g.members.map((m) => m.addr)])] : i.voters;
+/** Ballots from people who count (explains the on-chain filter in standingProgram; it does not replace it). */
+export const countedVoters = (i: Issue, g: Group | null | undefined): string[] => {
+  const ok = new Set([...eligibleOf(i, g), ...i.guests]);
+  return Object.keys(i.ballots).filter((k) => !i.anyone || ok.has(k));
+};
+
 export const isMemberOf = (g: Group, addr: string | null) => {
   const s = membershipStatus(g, addr);
   return s === "admin" || s === "member";
@@ -386,7 +402,7 @@ export function standingProgram(groupUri: string, gid: string, issueUri?: string
   return `new return, lookup(\`rho:registry:lookup\`),
     trustLevels(\`rho:gov:trustLevels\`), censure(\`rho:gov:censure\`),
     resolveWeights(\`rho:gov:resolveWeights\`), tally(\`rho:gov:tally\`),
-    gRec, gCaps, iRec, iCaps, r1, r2, r3, r4, r5, r6, lv, cs, trustCh, w, t${withIssue ? ", rows, roll, fromMembers" : ""} in {
+    gRec, gCaps, iRec, iCaps, r1, r2, r3, r4, r5, r6, lv, cs, trustCh, w, t${withIssue ? ", rows, roll, fromMembers, r7, r8, keep" : ""} in {
   ${withIssue ? `contract fromMembers(@from, @members, @kept, ret) = {
     match from {
       [(voter, to) ...rest] => {
@@ -396,6 +412,21 @@ export function standingProgram(groupUri: string, gid: string, issueUri?: string
         }
       }
       _ => { ret!(kept) }
+    }
+  } |
+  // A group's vote open to everyone (Issue/6) takes a ballot from any key. The group
+  // counts its own: a ballot counts if its key is a member now, or is on the vote's
+  // list (saved when it opened). Once closed, only the list counts: closing saves
+  // everyone who counted onto it (Gov.closeOpenVote), so the result can't drift.
+  contract keep(@pending, @members, @listed, @all, @acc, ret) = {
+    match pending {
+      [k ...rest] => {
+        match members.contains(k) or listed.contains(k) {
+          true  => { keep!(rest, members, listed, all, acc.set(k, all.get(k)), *ret) }
+          false => { keep!(rest, members, listed, all, acc, *ret) }
+        }
+      }
+      _ => { ret!(acc) }
     }
   } |` : ""}
   ${lookupRead(groupUri, "gCaps", "gRec")} |
@@ -408,7 +439,15 @@ export function standingProgram(groupUri: string, gid: string, issueUri?: string
         @gRead!("censuresOf", [${q(gid)}], *r3) |
         ${withIssue
           ? `@gRead!("delegationsOf", [${q(gid)}, ${q(iid!)}], *rows) | @gRead!("roll", [${q(gid)}], *roll) |
-        for (@handed <- rows; @members <- roll) { fromMembers!(handed.toList(), members, {}, *r4) } | ${ballotsLiteral ? `r5!(${ballotsLiteral}) | r6!("approval") |` : `@iRead!("ballotsOf", [${q(iid!)}], *r5) | @iRead!("modeOf", [${q(iid!)}], *r6) |`}`
+        ${ballotsLiteral ? `r7!(${ballotsLiteral}) | r6!("approval") | r8!({}) |` : `@iRead!("ballotsOf", [${q(iid!)}], *r7) | @iRead!("modeOf", [${q(iid!)}], *r6) | @iRead!("issueOf", [${q(iid!)}], *r8) |`}
+        for (@handed <- rows; @members <- roll; @raw <- r7; @issue <- r8) {
+          fromMembers!(handed.toList(), members, {}, *r4) |
+          match issue {
+            {"anyone": true, "status": "closed", "voters": listed, ..._} => { keep!(raw.keys().toList(), {}, listed, raw, {}, *r5) }
+            {"anyone": true, "voters": listed, ..._} => { keep!(raw.keys().toList(), members, listed, raw, {}, *r5) }
+            _ => { r5!(raw) }
+          }
+        } |`
           : `r4!({}) | r5!({}) | r6!("approval") |`}
         for (@ratings <- r1; @admins <- r2; @censures <- r3; @deleg <- r4; @ballots <- r5; @mode <- r6) {
           trustLevels!(ratings, admins, *lv) |
@@ -839,8 +878,22 @@ export class Gov {
     return all.filter((i): i is Issue => !!i);
   }
 
-  openIssue(iid: string, gid: string, title: string, mode: "approval" | "ranked" | "estimate" | "args", options: string[], voters: string[], t?: (s: string) => void) {
-    return this.write(this.c.issue, "open", [q(iid), q(gid), q(title), q(mode), qList(options), qSet(voters)], t);
+  /**
+   * `toAll` opens it with Issue/6's "openToAll": any member can vote without
+   * the opener adding them. `voters` is still recorded, so whoever was a member
+   * when it opened keeps their vote if they later leave.
+   */
+  openIssue(iid: string, gid: string, title: string, mode: "approval" | "ranked" | "estimate" | "args", options: string[], voters: string[], t?: (s: string) => void, toAll = false) {
+    return this.write(this.c.issue, toAll ? "openToAll" : "open", [q(iid), q(gid), q(title), q(mode), qList(options), qSet(voters)], t);
+  }
+  /**
+   * Close a group's vote open to everyone, in one deploy: first save everyone whose
+   * ballot counts now (its list plus `counted`, from the standing query) onto its
+   * list, then close. After that only the list counts, so the result can't drift
+   * as people join or leave the group.
+   */
+  closeOpenVote(i: Issue, counted: string[], t?: (s: string) => void) {
+    return this.batch("issue", [["setRoll", [q(i.id), qSet([...new Set([...i.voters, ...counted])])]], ["close", [q(i.id)]]], t);
   }
   addOption(iid: string, opt: string, t?: (s: string) => void) { return this.write(this.c.issue, "addOption", [q(iid), q(opt)], t); }
   setRoll(iid: string, voters: string[], t?: (s: string) => void) { return this.write(this.c.issue, "setRoll", [q(iid), qSet(voters)], t); }

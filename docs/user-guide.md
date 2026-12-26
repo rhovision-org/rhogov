@@ -210,14 +210,22 @@ The ways people can vote:
 
 ![Opening a vote](images/new-vote.png)
 
-Everyone who was a member when the vote opened can vote. People who join the
-group later are added too, as long as nobody has voted yet: the next time the
-person who opened the vote looks at it, rhogov adds them (only the opener can
-change who may vote, so it happens on their visit). Once voting has begun, the
-opener adds newcomers with **Add N new members to the vote**, because changing
-who may vote mid-vote is shown to everyone on the vote's page. Help reminds the
-opener when people are waiting. You can change your vote any time until voting
-closes. Anyone can **suggest another option** while
+**Who can vote.** By default a vote is open to **everyone in the group**:
+everyone who was a member when it opened, and anyone who joins while it's open,
+with nothing for the opener to do. Someone who leaves the group keeps their vote
+if they were a member when it opened. The vote's contract takes a ballot from
+any key; the node counts only the group's: its members now, plus the list saved
+when the vote opened. That filter runs in the same on-chain query as the count,
+so anyone gets the same result. The one case it misses is someone who joined
+after the vote opened, voted, then left: their ballot stops counting.
+
+The opener can choose **Only today's members** instead: a fixed list. People who
+join later are added if nobody has voted yet, the next time the opener looks at
+the vote. Once voting has begun, the opener adds them with **Add N new members
+to the vote**, which is shown to everyone on the vote's page. Help reminds the
+opener when people are waiting. Communities started before votes open to
+everyone existed always use a fixed list. You can change your vote any time
+until voting closes. Anyone can **suggest another option** while
 it's open.
 
 The chain lets anyone open a vote under a group's name. If whoever opened a vote

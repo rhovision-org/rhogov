@@ -1,6 +1,6 @@
 // votes.tsx — issues: create, cast (approval or ranked), and see the node's weighted result.
 import { useEffect, useState } from "preact/hooks";
-import { type Gov, type Group, type Issue, type Outcome, isMemberOf, makeId, q, qList, qSet, readRecord } from "../chain/gov";
+import { type Gov, type Group, type Issue, type Outcome, canVoteOn, countedVoters, eligibleOf, isMemberOf, makeId, q, qList, qSet, readRecord } from "../chain/gov";
 import { gov, myAddr } from "../state";
 import { DelegateModal, learnFrom } from "./groups";
 import { aboutIssueId, isCouncilId } from "../chain/council";
@@ -46,7 +46,7 @@ export function IssueCard({ i, g }: { i: Issue; g?: Group }) {
   }
   const me = myAddr.value;
   const voted = !!me && !!i.ballots[me];
-  const onRoll = !!me && (i.voters.includes(me) || i.guests.includes(me));
+  const onRoll = canVoteOn(i, g, me);
   const recorded = Object.values(i.results)[0];
   return (
     <div class="card click" onClick={() => go(issueHref(i.gid, i.id))}>
@@ -57,7 +57,7 @@ export function IssueCard({ i, g }: { i: Issue; g?: Group }) {
       <div class="row small muted" style={{ marginTop: ".3rem" }}>
         {g && <span>{g.name}</span>}
         <span>{i.mode === "ranked" ? "Ranked choice" : "Approval"}</span>
-        <span>{Object.keys(i.ballots).length}/{i.voters.length} voted</span>
+        <span>{countedVoters(i, g).length}/{eligibleOf(i, g).length} voted</span>
         {i.status === "open" && onRoll && (voted ? <span class="badge accent">You voted</span> : <span class="badge warn">Your vote is needed</span>)}
         {i.status === "closed" && typeof recorded === "string" && <span>Result: <b>{recorded}</b></span>}
       </div>
@@ -96,25 +96,32 @@ export function NewIssueModal({ g, onClose }: { g: Group; onClose: () => void })
   const [about, setAbout] = useState("");
   const [opts, setOpts] = useState<string[]>(["", ""]);
   const [mode, setMode] = useState<"approval" | "ranked">("approval");
+  // Open to the whole group by default (autonomy over control); a fixed list is the opener's choice.
+  const [toAll, setToAll] = useState(true);
+  const [canToAll, setCanToAll] = useState<boolean | null>(null);
+  useEffect(() => { G.supportsOpenToAll().then(setCanToAll, () => setCanToAll(false)); }, [G]);
   const [wiki, setWiki] = useState<ImportedWiki | null>(null);
   const [wikiBusy, setWikiBusy] = useState(false);
   const clean = [...new Set(opts.map((o) => o.trim()).filter(Boolean))];
   const reservedTitle = needsCharterIssueView(title.trim());
-  const ok = !wikiBusy && title.trim() && !reservedTitle && clean.length >= 2 && about.length <= ABOUT_MAX;
+  // Wait to know whether the community can open a vote to everyone, so a quick
+  // press can't silently fall back to a fixed list.
+  const ok = !wikiBusy && canToAll !== null && title.trim() && !reservedTitle && clean.length >= 2 && about.length <= ABOUT_MAX;
   const create = async () => {
     if (!ok) return;
     const iid = makeId(title);
     onClose();
     const roll = g.members.map((m) => m.addr);
+    const openToAll = !!canToAll && toAll;
     // The description rides in the same deploy, as the title of `<iid>.about` (README, "stored as").
     if (wiki) saveWikiSnapshot(wiki);
     const r = await act(`Opening “${title.trim()}”`, (t) => about.trim() || wiki
       ? G.batch("issue", [
-        ["open", [q(iid), q(g.id), q(title.trim()), q(mode), qList(clean), qSet(roll)]],
+        [openToAll ? "openToAll" : "open", [q(iid), q(g.id), q(title.trim()), q(mode), qList(clean), qSet(roll)]],
         ...(about.trim() ? [["open", [q(aboutIssueId(iid)), q(g.id), q(about.trim()), q("about"), "[]", qSet([])]] as [string, string[]]] : []),
         ...(wiki ? [wikiOpenCall(iid, g.id, wiki.document)] : []),
       ], t)
-      : G.openIssue(iid, g.id, title.trim(), mode, clean, roll, t), {
+      : G.openIssue(iid, g.id, title.trim(), mode, clean, roll, t, openToAll), {
       risk: "consequential", key: `openIssue:${iid}`, done: "The vote is open.",
     });
     if (r) go(issueHref(g.id, iid));
@@ -133,7 +140,16 @@ export function NewIssueModal({ g, onClose }: { g: Group; onClose: () => void })
         </label>
         <WikiImport onBusy={setWikiBusy} onChange={doc => { setWiki(doc); if (doc) { setTitle(old => wikiProposalDefaults(old, [], doc.page).title); setOpts(old => wikiProposalDefaults("", old, doc.page).options); } }} />
         <OptionsAndMode opts={opts} setOpts={setOpts} mode={mode} setMode={setMode} />
-        <p class="muted small">All {g.members.length} current members can vote, and so can anyone who joins before the first ballot: they're added when you next look at the vote. Anyone can suggest more options while voting is open.</p>
+        {canToAll ? (
+          <div class="stack">
+            <b>Who can vote</b>
+            <label class={`choice ${toAll ? "on" : ""}`}><input type="radio" checked={toAll} onChange={() => setToAll(true)} />
+              <div><b>Everyone in {g.name}</b><div class="muted small">All {g.members.length} current members, and anyone who joins while it's open, with nothing for you to do. Someone who leaves keeps their vote if they were a member when it opened.</div></div></label>
+            <label class={`choice ${!toAll ? "on" : ""}`}><input type="radio" checked={!toAll} onChange={() => setToAll(false)} />
+              <div><b>Only today's {g.members.length} members</b><div class="muted small">A fixed list. Anyone who joins later can vote only if you add them, and adding them after voting starts is shown publicly on the vote.</div></div></label>
+          </div>
+        ) : canToAll === false && <p class="muted small">All {g.members.length} current members can vote, and so can anyone who joins before the first ballot: they're added when you next look at the vote.</p>}
+        <p class="muted small">Anyone can suggest more options while voting is open.</p>
       </div>
     </Modal>
   );
@@ -324,12 +340,13 @@ const toppedUp = new Set<string>();
 function IssueView({ i, g, out, about, wiki }: { i: Issue; g: Group; out: Outcome; about: string; wiki: WikiIssueDocument | null }) {
   const G = gov.value!;
   const me = myAddr.value;
-  const onRoll = !!me && (i.voters.includes(me) || i.guests.includes(me));
+  const onRoll = canVoteOn(i, g, me);
   const isOpener = me === i.by;
   // Issue/4 logs every roll change with the ballots already cast (quantum-os#244).
   const lateRoll = i.rollLog.filter((e) => e.ballotsBefore > 0);
   const member = isMemberOf(g, me);
-  const missing = g.members.map((m) => m.addr).filter((a) => !i.voters.includes(a));
+  // On a vote open to everyone, members vote without being added, so nobody is missing.
+  const missing = i.anyone ? [] : g.members.map((m) => m.addr).filter((a) => !i.voters.includes(a));
   const unvoted = Object.keys(i.ballots).length === 0;
   // The roll follows the group until the first ballot (#6). Only the opener can set it
   // (Issue contract), so their visit is when it catches up. Once anyone has voted, a
@@ -382,8 +399,9 @@ function IssueView({ i, g, out, about, wiki }: { i: Issue; g: Group; out: Outcom
       </div>
       <div class="row small muted" style={{ margin: ".4rem 0 1rem" }}>
         <span>Opened by {nameOf(i.by)}</span>
+        <span>· {i.anyone ? `Open to everyone in ${g.name}` : "Fixed list of voters"}</span>
         <span>· {i.mode === "ranked" ? "Ranked choice" : "Approval voting"}</span>
-        <span>· {Object.keys(i.ballots).length} of {i.voters.length} voted</span>
+        <span>· {countedVoters(i, g).length} of {eligibleOf(i, g).length} voted</span>
       </div>
       {!isMemberOf(g, i.by) && <NotAMember group={g.name} />}
       {about && <div class="card soft" style={{ marginBottom: "1rem" }}><Markdown text={about} /></div>}
