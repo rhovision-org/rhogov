@@ -1,6 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { RNode, type RhoValue } from "../src/chain/node";
+import { chamberPower } from "../src/chain/council";
+import type { Issue } from "../src/chain/gov";
 import { readWikiSupermajority } from "../src/chain/wiki-evidence";
 const h="a".repeat(64), a="b".repeat(64), b="c".repeat(64);
 test("strict pinned read never falls back when route is unavailable",async t=>{
@@ -63,15 +65,17 @@ test("evidence anchor requires finality and walks back to a finalized block", as
   assert.equal(anchored, b);
 });
 
-test("only the council's people set its voting power", async () => {
+test("this reader and the council page work out the same voting power, from the council's people only", async () => {
   const n = new RNode("http://localhost");
   n.evidenceAnchor = async () => h;
   const people: Record<string, RhoValue> = { "council-x": { alice: { role: "admin" }, bob: { role: "member" } },
     "council-x.users": { alice: { role: "admin" } }, "council-x.dev": { bob: { role: "admin" } } };
+  let mode = "estimate";
+  const ballots = { alice: ["council-x.users=80", "council-x.dev=20"], mallory: ["council-x.users=0", "council-x.dev=100"] };
   n.exploreAt = async (term): Promise<RhoValue[]> => {
-    if (term.includes('"issueOf"') && term.includes(".weights")) return [{ gid: "council-x", by: "alice", mode: "estimate", status: "open",
+    if (term.includes('"issueOf"') && term.includes(".weights")) return [{ gid: "council-x", by: "alice", mode, status: "open",
       options: ["council-x.dev", "council-x.users"], voters: {}, results: {},
-      ballots: { alice: ["council-x.users=80", "council-x.dev=20"], mallory: ["council-x.users=0", "council-x.dev=100"] } }];
+      ballots }];
     if (term.includes('"issueOf"')) return [{ gid: "council-x", by: "alice", mode: "approval", status: "open",
       options: [a, b], voters: { alice: true, bob: true }, ballots: { alice: [a], bob: [b] }, results: {} }];
     if (term.includes('"groups"')) return [["council-x", "council-x.users", "council-x.dev"]];
@@ -80,6 +84,12 @@ test("only the council's people set its voting power", async () => {
       : { mode: "approval", weights: { bob: 1 }, ballots: { bob: [b] } }];
   };
   const c = { name: "test", node: n.url, group: "rho:id:g", issue: "rho:id:i", inbox: "rho:id:n" };
-  const out = await readWikiSupermajority(c, "vote", n);
-  assert.deepEqual(out.snapshot.chambers.map(x => [x.id, x.power]), [["council-x.dev", 20], ["council-x.users", 80]]);
+  // The page doesn't look at the stored mode, so neither may this reader.
+  for (mode of ["estimate", "approval"]) {
+    const out = await readWikiSupermajority(c, "vote", n);
+    const evidence = Object.fromEntries(out.snapshot.chambers.map(x => [x.id, x.power]));
+    assert.deepEqual(evidence, { "council-x.dev": 20, "council-x.users": 80 });
+    const page = chamberPower(["council-x.dev", "council-x.users"], { ballots } as unknown as Issue, ["alice", "bob"]);
+    assert.deepEqual(evidence, page.median);
+  }
 });

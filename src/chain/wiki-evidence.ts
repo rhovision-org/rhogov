@@ -69,7 +69,7 @@ export async function readWikiSupermajority(c: Community, iid: string, node = ne
   let powers: Record<string, number> = { [cid]: 1 };
   if (isCouncilId(cid)) {
     const w = map(await read(c.issue, "issueOf", [q(weightsIssueId(cid))]));
-    if (w.gid !== cid || w.mode !== "estimate") throw new Error("Invalid chamber estimate issue");
+    if (w.gid !== cid) throw new Error("Invalid chamber estimate issue");
     ballots(w.ballots);
     const inside = [parent, ...scopes].flatMap(g => g.members.map(m => m.addr));
     const power = chamberPower(chamberIds, toIssue(weightsIssueId(cid), w as RhoValue), inside);
