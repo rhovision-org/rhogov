@@ -1,5 +1,7 @@
-// Voter rolls follow group membership (#6): a member who joins before anyone votes is
-// added when the opener next looks at the vote; after the first ballot it takes a press.
+// Voter rolls. By default a vote is open to everyone in its group (Issue/6): a member
+// who joins later votes with nothing for the opener to do. A fixed list is the opener's
+// choice (#6): a member who joins before anyone votes is added when the opener next
+// looks at the vote; after the first ballot it takes a press.
 import { expect } from "@playwright/test";
 import { test } from "./fixtures";
 import { onboard, open, person, settle, startCommunity } from "./helpers";
@@ -18,7 +20,8 @@ test("the roll follows the group until the first ballot", async ({ browser }) =>
   const groupHash = await alice.evaluate(() => location.hash);
 
   await alice.getByRole("button", { name: "＋ New vote" }).click();
-  await expect(alice.getByText("anyone who joins before the first ballot")).toBeVisible();
+  // A fixed list is the opener's choice; the default lets members vote themselves (below).
+  await alice.getByText(/^Only today's \d+ members?$/).click();
   await alice.getByPlaceholder("e.g. Which venue for the spring meetup?").fill("Which carol first?");
   await alice.getByPlaceholder("Option 1").fill("Silent Night");
   await alice.getByPlaceholder("Option 2").fill("Jingle Bells");
@@ -80,4 +83,44 @@ test("the roll follows the group until the first ballot", async ({ browser }) =>
   await settle(alice);
   await open(alice, issueHash);
   await expect(alice.getByText("1 of 3 voted")).toBeVisible();
+});
+
+test("by default, someone who joins after the first ballot votes without being added", async ({ browser }) => {
+  const alice = await person(browser, "Alice");
+  await onboard(alice, "Alice");
+  const invite = await startCommunity(alice, "Open Roll");
+  await settle(alice);
+  await open(alice, "#/groups");
+  await alice.getByRole("button", { name: "＋ New group" }).click();
+  await alice.getByPlaceholder("e.g. Budget committee").fill("Choir");
+  await alice.getByRole("button", { name: "Create group" }).click();
+  await settle(alice);
+  const groupHash = await alice.evaluate(() => location.hash);
+  await alice.getByRole("button", { name: "＋ New vote" }).click();
+  await expect(alice.getByText("Everyone in Choir")).toBeVisible();
+  await alice.getByPlaceholder("e.g. Which venue for the spring meetup?").fill("Which carol first?");
+  await alice.getByPlaceholder("Option 1").fill("Silent Night");
+  await alice.getByPlaceholder("Option 2").fill("Jingle Bells");
+  await alice.getByRole("button", { name: "Open vote" }).click();
+  await settle(alice);
+  const issueHash = await alice.evaluate(() => location.hash);
+  await expect(alice.getByText("Open to everyone in Choir")).toBeVisible();
+  await alice.locator("label.choice", { hasText: "Silent Night" }).click();
+  await alice.getByRole("button", { name: "Vote", exact: true }).click();
+  await settle(alice);
+
+  // Bob joins after the first ballot and votes straight away; the opener does nothing.
+  const bob = await person(browser, "Bob");
+  await onboard(bob, "Bob", invite);
+  await settle(bob);
+  await open(bob, groupHash);
+  await bob.getByRole("button", { name: "Join group" }).click();
+  await settle(bob);
+  await open(bob, issueHash);
+  await bob.locator("label.choice", { hasText: "Jingle Bells" }).click();
+  await bob.getByRole("button", { name: "Vote", exact: true }).click();
+  await settle(bob);
+  await open(bob, issueHash);
+  await expect(bob.getByText("2 of 2 voted")).toBeVisible();
+
 });

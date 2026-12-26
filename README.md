@@ -278,7 +278,12 @@ tests/       chain-check.ts (live API)   unit.ts   e2e/ (Playwright)
 
 ## Known limits
 
-- **Rolls are snapshots, and the opener can change them while a vote is open.** An issue isn't
+- **A vote open to everyone (the default since Issue/6) takes a ballot from any key.** The group
+  counts its members' ballots plus the list saved at opening, in the on-chain standing query.
+  Closing saves everyone whose ballot counted onto the list, so a closed result doesn't move with
+  membership. Someone who joined after opening, voted and then left before closing stops counting:
+  the Issue contract can't see group membership. The rest of this item is about the fixed list an opener can choose.
+- **Fixed rolls are snapshots, and the opener can change them while a vote is open.** An issue isn't
   bound to a live group instance: it carries its own list of who may vote, fixed at the moment it
   opened. The opener adds newcomers with one click ("Add N new members to the vote"). **That write
   replaces the list**, and the contract permits it right up until the vote is closed — rhogov asks
