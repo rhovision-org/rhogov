@@ -5,7 +5,7 @@
 // Needs funded keys: by default the throwaway dev keys from quantum-os
 // scripts/localnet/pk.txt, which its wallet.txt funds at genesis. Never use them
 // on a network that holds value.
-import { Gov, makeId, type Community } from "../src/chain/gov";
+import { Gov, POLLS_GID, makeId, type Community } from "../src/chain/gov";
 import { RNode } from "../src/chain/node";
 import * as core from "../src/chain/rgov-core.js";
 import { revAddressOf } from "../src/chain/keys";
@@ -139,6 +139,21 @@ ok("withdrawing a censure lifts it", !st.discredited.includes(B), st);
   await old("carol").join(og, "Carol");
   const joined = await old("alice").outcome(og, oi);
   ok("the same delegation counts once she is a member", joined.weights[B] === 2, joined.weights);
+}
+
+// A community poll: nobody here is on a list, and trust and delegation don't reach it.
+{
+  const lunch = makeId("Lunch?");
+  await alice.openPoll(lunch, "Lunch?", "approval", ["Pizza", "Soup"]);
+  ok("an unvoted poll has no winner", (await bob.pollOutcome(lunch)).winner === null);
+  await Promise.all([alice.cast(lunch, ["Pizza"]), bob.cast(lunch, ["Soup"]), carol.cast(lunch, ["Soup"])]);
+  const out = await carol.pollOutcome(lunch);
+  ok("each key has one vote in a poll, whatever its trust or delegations",
+    [A, B, C].every((k) => out.weights[k] === 1) && out.winner === "Soup", out);
+  await carol.openIssue("not-a-poll", POLLS_GID, "Only mine", "approval", ["Yes", "No"], [C]);
+  ok("a vote with a list is not a poll, wherever it is filed",
+    JSON.stringify((await alice.polls())?.map((i) => i.id)) === JSON.stringify([lunch]) && (await alice.poll("not-a-poll")) === null);
+  await expectErr("only its opener closes a poll", bob.close(lunch), /opened/);
 }
 
 await bob.send(A, "note", { subject: "Hello", body: "Seeds arrive Tuesday" });

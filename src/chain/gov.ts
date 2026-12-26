@@ -155,6 +155,8 @@ export interface Issue {
   publicOptions?: string[];
   voters: string[];
   guests: string[];
+  /** Issue/6 "openToAll": the contract takes a ballot from any key. */
+  anyone: boolean;
   ballots: Record<string, string[]>;
   results: Record<string, RhoValue>;
   sealed?: SealedRound;
@@ -343,6 +345,7 @@ export function toIssue(id: string, raw: RhoValue): Issue | null {
     options, publicOptions,
     voters: keys(i.voters),
     guests: keys(i.guests),
+    anyone: i.anyone === true,
     ballots,
     results: asMap(i.results),
     ...(sealed ? { sealed } : {}),
@@ -439,6 +442,37 @@ export function standingProgram(groupUri: string, gid: string, issueUri?: string
 }`;
 }
 
+/**
+ * A community poll's count: one vote per key, by the same natives as a group's
+ * vote but with no delegations and no trust, since both belong to a group.
+ */
+export function pollProgram(issueUri: string, iid: string): string {
+  return `new return, lookup(\`rho:registry:lookup\`),
+    resolveWeights(\`rho:gov:resolveWeights\`), tally(\`rho:gov:tally\`), iRec, iCaps, b, m, w, t in {
+  ${lookupRead(issueUri, "iCaps", "iRec")} |
+  for (@ic <- iCaps) {
+    match ic {
+      {"read": iRead, ..._} => {
+        @iRead!("ballotsOf", [${q(iid)}], *b) | @iRead!("modeOf", [${q(iid)}], *m) |
+        for (@ballots <- b; @mode <- m) {
+          resolveWeights!(ballots.keys().toList(), {}, {}, *w) |
+          for (@weights <- w) {
+            match ballots.keys().toList().length() == 0 {
+              true  => { t!(Nil) }
+              false => { tally!(ballots, weights, mode, *t) }
+            } |
+            for (@winner <- t) {
+              return!({"weights": weights, "winner": winner, "ballots": ballots, "mode": mode})
+            }
+          }
+        }
+      }
+      _ => { return!(("gov-error", "no facet", "read", ${q(issueUri)})) }
+    }
+  }
+}`;
+}
+
 /** A rholang literal for a ballots map {voter: [choice, …]}. */
 export const ballotsLiteral = (b: Record<string, string[]>) =>
   `{${Object.entries(b).map(([k, v]) => `${q(k)}: ${qList(v)}`).join(", ")}}`;
@@ -481,6 +515,9 @@ export const sameName = (a: string, b: string) => a.trim() === b.trim();
 export const NAMES_GID = "~names";
 
 /** A group's request list (see Gov.askToJoin). Ids starting with "~" are never shown as groups. */
+/** Community polls are listed under this id. It is not a group: a poll belongs to nobody's group. */
+export const POLLS_GID = "~polls";
+
 export const ASKS_PREFIX = "~asks:";
 export const asksId = (gid: string) => ASKS_PREFIX + gid;
 
@@ -663,6 +700,38 @@ export class Gov {
   }
 
   // --- issues ----------------------------------------------------------------
+
+  private openToAllFeature?: Promise<boolean>;
+  /** Issue/6: a vote can be open to every key. A community installed earlier has no polls. */
+  supportsOpenToAll(): Promise<boolean> {
+    return (this.openToAllFeature ??= this.node.explore(core.readProgram(this.c.issue, "openToAllSupported"))
+      .then(v => v[0] === true).catch(e => { this.openToAllFeature = undefined; throw e; }));
+  }
+
+  // --- community polls (quantum-os#516): any key votes, one vote each, non-binding ---
+
+  openPoll(iid: string, title: string, mode: "approval" | "ranked", options: string[], t?: (s: string) => void) {
+    return this.write(this.c.issue, "openToAll", [q(iid), q(POLLS_GID), q(title), q(mode), qList(options), "{}"], t);
+  }
+  /** Anyone can open an ordinary vote under the polls' id too; only one open to everyone is a poll. */
+  async poll(iid: string): Promise<Issue | null> {
+    const i = await this.issue(iid);
+    return i && i.anyone && i.gid === POLLS_GID ? i : null;
+  }
+  /** Newest first, or null where the contract has no polls. */
+  async polls(): Promise<Issue[] | null> {
+    if (!(await this.supportsOpenToAll())) return null;
+    return (await this.issues(POLLS_GID)).filter((i) => i.anyone).reverse();
+  }
+  async pollOutcome(iid: string): Promise<Outcome> {
+    const m = asMap(check(await this.node.explore(pollProgram(this.c.issue, iid)))[0] ?? null);
+    const ballots: Record<string, string[]> = {};
+    for (const [k, b] of Object.entries(asMap(m.ballots))) ballots[k] = asList(b as RhoValue).map(String);
+    return {
+      levels: {}, discredited: [], trustActive: false, weights: asMap(m.weights),
+      winner: typeof m.winner === "string" ? m.winner : null, ballots, mode: String(m.mode ?? "approval"),
+    };
+  }
 
   private sealedFeature?: Promise<boolean>;
   supportsSealedRounds(): Promise<boolean> {
@@ -984,7 +1053,7 @@ export class Gov {
   static async install(nodeUrl: string, key: string, onTick?: (s: string) => void,
     opts: { resume?: string; onSubmitted?: (sig: string, genesis: string) => void; genesis?: string } = {}): Promise<{ inbox: string; group: string; issue: string }> {
     const node = new RNode(nodeUrl, opts.genesis);
-    const term = forDeploy([core.installInboxProgram(), core.installCouncilGroupProgram(), core.installCouncilIssueProgram()].join("\n|\n"));
+    const term = forDeploy([core.installInboxProgram(), core.installCouncilGroupProgram(), core.installOpenIssueProgram()].join("\n|\n"));
     onTick?.(opts.resume ? "Looking for the community you started earlier…" : "installing Inbox, Group and Issue…");
     if (!opts.resume) await gate(term, onTick);
     // Measured: each install uses ~390k phlo, so three fit in 2M with room to spare.

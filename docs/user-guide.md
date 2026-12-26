@@ -245,6 +245,21 @@ people it's open to yet. The person who opened it sees an **Add N new members to
 the vote** button. Who a vote is open to can be changed while it's open; ballots
 already cast are not re-weighed.
 
+### Community polls
+
+To ask the whole community something, press **New poll** under **Community polls**
+on Home. Anyone with a key can vote, without joining a group, and can change their
+vote until whoever opened the poll closes it. Like anything written to the chain,
+voting costs a small fee.
+
+Each key has one vote. Trust and delegation don't count here, since both belong to
+a group. Someone with several keys can vote several times, so read a poll as a
+show of opinion: its result isn't a decision. For a decision, open a vote in a
+group.
+
+Polls need a community started with a rhogov that has them. In an older community
+the section doesn't appear.
+
 ## 5. Delegating your vote
 
 Can't follow every decision? **Delegate** your vote to someone you trust:
