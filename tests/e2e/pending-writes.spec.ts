@@ -2,7 +2,8 @@
 // started again, and can be looked up from Account (#65's reload half).
 import { expect } from "@playwright/test";
 import { test } from "./fixtures";
-import { APP, onboard, open, person, settle, startCommunity } from "./helpers";
+import { revAddressOf } from "../../src/chain/keys";
+import { APP, KEYS, NODE, onboard, open, person, settle, startCommunity } from "./helpers";
 
 test("a write still unknown is remembered across a reload, not repeated, and checked from Account", async ({ browser }) => {
   const alice = await person(browser, "Alice");
@@ -122,4 +123,32 @@ test("with review on, the exact rholang is shown, and Cancel signs nothing", asy
   await settle(alice);
   await expect(alice.getByRole("heading", { name: "Reviewed club" })).toBeVisible();
   expect(deploys).toBe(1);
+});
+
+test("a saved write that a merge dropped says so when checked from Account, and is let go", async ({ browser }) => {
+  const alice = await person(browser, "Alice");
+  await onboard(alice, "Alice");
+  await startCommunity(alice, `Dropped ${Date.now()}`);
+
+  // A receipt left by an earlier visit, on the chain this node really serves.
+  const kept = () => alice.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith("rhogov:pending-write:")).length);
+  await alice.evaluate(async ({ node, addr }) => {
+    const [genesis] = await (await fetch(`${node}/api/blocks/0/0`)).json();
+    localStorage.setItem("rhogov:pending-write:dropped", JSON.stringify({
+      id: "dropped", title: "Leaving Dropped club", node, addr, sig: "3045deadbeef", genesis: genesis.blockHash, at: Date.now(),
+    }));
+  }, { node: NODE, addr: revAddressOf(KEYS.Alice) });
+  await alice.route("**/api/v1/deploy-settlement/*", (route) => route.fulfill({
+    json: { deployId: route.request().url().split("/").at(-1), stage: "finalizedRejected", execution: "rejected", finalized: true, settlementConfirmed: false, blockHash: "ab".repeat(32) },
+  }));
+
+  await open(alice, "#/account");
+  await expect(alice.getByText("Leaving Dropped club", { exact: true })).toBeVisible();
+  expect(await kept()).toBe(1);
+  await alice.getByRole("button", { name: "Check it" }).click();
+
+  await expect(alice.getByText("It was not recorded: Leaving Dropped club")).toBeVisible();
+  await expect(alice.getByText(/kept a conflicting action.*not recorded.*try again/)).toBeVisible();
+  await expect(alice.getByRole("heading", { name: "Waiting to hear about" })).toHaveCount(0);
+  expect(await kept(), "the receipt is removed").toBe(0);
 });
