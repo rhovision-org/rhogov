@@ -92,3 +92,23 @@ test("a deploy that ran and failed says its fee was still charged", async ({ bro
   await expect(alice.getByText(/its fee was still charged/i)).toBeVisible();
   await expect(alice.getByText(/deliberate test failure/)).toBeVisible();
 });
+
+test("a deploy dropped for a conflicting one says it was not recorded", async ({ browser }) => {
+  const alice = await person(browser, "Alice");
+  await onboard(alice, "Alice");
+  await alice.getByRole("button", { name: "Start a new community" }).click();
+  await alice.getByPlaceholder("e.g. RChain Cooperative").fill(`Dropped ${Date.now()}`);
+
+  await alice.route("**/api/deploy", (route) => route.fulfill({ status: 200, body: "Success" }));
+  await alice.route("**/api/v1/deploy-settlement/*", (route) => route.fulfill({
+    json: { deployId: route.request().url().split("/").at(-1), stage: "finalizedRejected", execution: "rejected", finalized: true, settlementConfirmed: false, blockHash: "ab".repeat(32) },
+  }));
+  await alice.clock.install();
+
+  await alice.getByRole("button", { name: "Start community" }).click();
+  await expect(alice.getByText("Signed and sent. Waiting for a block…")).toBeVisible();
+  await alice.clock.fastForward(1_000);
+
+  await expect(alice.getByText(/kept a conflicting action.*not recorded/)).toBeVisible();
+  await expect(alice.getByText(/fee was still charged/i)).toHaveCount(0);
+});
