@@ -785,6 +785,7 @@ chose; there's no rhogov server, database or account.
 | **"The node hasn't confirmed finality for this deploy yet"** | Keep the saved action. Account lists it under **Waiting to hear about** after reload. Use **Check it** to follow the same signature. For a community install, **Look for “name”** resumes the original install. |
 | **"The node didn't confirm it…"** | A dropped or ambiguous reply leaves the result unknown. The app checks for the original deploy for two minutes and keeps its receipt if finality is still unknown. |
 | **"The deploy finalized with an error"** | The inclusion block finalized and the action failed. A failed deploy still costs its fee. |
+| **"The network kept a conflicting action…"** | On a network with several validators, two actions made at the same moment can conflict, and only one is kept. Yours was the one dropped, so it was not recorded. Check what changed, then try again if you still want it. |
 | **"Couldn't finish: …"** | The card stays until you close it, and says what went wrong and what to do. You can drag either card out of the way; double-click puts it back in the middle. |
 | **A balance of 0**, **Start community** greyed out, or "Not enough REV" | On the playground or testnet, press **Get test REV** on Account (on the testnet, [r-wallet](https://rhowallet.org)'s faucet works too). Elsewhere, ask someone to send you REV. |
 | **"This group is invite-only…"** | Ask one of its admins to invite you, by your name or your address from Account. |

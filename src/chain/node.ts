@@ -116,8 +116,13 @@ export class StillUnknown extends NodeError {
   constructor(public sig: string, message: string) { super(message); }
 }
 
-/** The deploy ran in a block and failed. Its fee was charged. */
+/**
+ * The deploy's final answer is that it did not take effect: it ran and failed (its
+ * fee was charged), or a merge of blocks dropped it for a conflicting deploy.
+ */
 export class DeployFailed extends NodeError {}
+/** What to tell someone whose deploy a finalized merge dropped. Says nothing of the fee: the node doesn't report it. */
+export const DEPLOY_REJECTED = "The network kept a conflicting action made at the same moment, so this one was not recorded. Check what changed, then try again if you still want it.";
 export class DeployRefused extends NodeError {}
 
 class NodeHttpError extends NodeError {
@@ -439,15 +444,18 @@ export class RNode {
     return executed?.block?.blockHash === settlement.blockHash ? executed ?? null : null;
   }
 
-  private async terminal(sig: string, row: DeploySettlement): Promise<"landed" | "failed" | null> {
-    if (row.finalized !== true || !row.blockHash) return null;
+  private async terminal(sig: string, row: DeploySettlement): Promise<"landed" | "failed" | "rejected" | null> {
+    // A finalized merge can drop a deploy whose own block is final (rholo#803). The
+    // stage is the node's last word on it; `finalized` only describes the inclusion block.
+    const rejected = row.stage === "finalizedRejected" && row.settlementConfirmed !== true;
+    if (!rejected && (row.finalized !== true || !row.blockHash)) return null;
     const succeeded = row.stage === "finalizedSuccess" && row.settlementConfirmed === true;
-    if (!succeeded && row.stage !== "finalizedError") return null;
+    if (!rejected && !succeeded && row.stage !== "finalizedError") return null;
     const expected = this.expectedGenesis;
     if (!expected || (await this.genesis())?.toLowerCase() !== expected.toLowerCase()) {
       throw new StillUnknown(sig, "This deploy's original chain cannot be verified here. Keep its saved signature and check the original network.");
     }
-    return succeeded ? "landed" : "failed";
+    return rejected ? "rejected" : succeeded ? "landed" : "failed";
   }
 
   /** Wait for settlement, then read the result from that same inclusion block. */
@@ -460,6 +468,7 @@ export class RNode {
       try {
         const row = await this.settlement(sig);
         const terminal = await this.terminal(sig, row);
+        if (terminal === "rejected") throw new DeployFailed(DEPLOY_REJECTED);
         if (terminal) {
           const executed = await this.execution(sig, row);
           if (terminal === "failed") {
@@ -484,7 +493,7 @@ export class RNode {
   }
 
   /** One check of a saved write. Clear its receipt only after finality. */
-  async deployStatus(sig: string): Promise<"landed" | "failed" | "waiting"> {
+  async deployStatus(sig: string): Promise<"landed" | "failed" | "rejected" | "waiting"> {
     const row = await this.settlement(sig);
     const status = await this.terminal(sig, row);
     if (status === "landed") this.invalidate();
