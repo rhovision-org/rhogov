@@ -1,0 +1,123 @@
+name: Current Rholo decision receipt qualification
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/current-rholo-decisions.yml'
+      - 'tests/qualification/current-rholo-decisions.py'
+      - 'tests/qualification/test_current_rholo_decisions.py'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  current-disposable-decisions:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      QUALIFICATION_HEAD: ${{ github.event.pull_request.head.sha }}
+      RHOGOV_CANDIDATE: 620810c16017e2042be74fe271d23fd70b42ee88
+      QOS_FIXTURE: c447a904a742ab6d77a5298fd4a7de97e077fbff
+      RHOLO_COMMIT: 54bcb4c041f63dd7fbd5042de56acbf610bf3f8d
+      RHOLO_RUN: '52948810041'
+      RHOLO_ARTIFACT: '18322534076'
+      RHOLO_ZIP_SHA256: e1331be6bdf55d445f8edcd244b11ba973da40b071751b05a334c65a648c19e4
+      RHOLO_BINARY_SHA256: 7c11b0bc8115936120c70489d4bfc0d4f319d0c776ed5e4616335a42016e848c
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.QUALIFICATION_HEAD }}
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: rhovision-org/rhogov
+          ref: ${{ env.RHOGOV_CANDIDATE }}
+          path: .candidate
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: rhovision-org/quantum-os
+          ref: ${{ env.QOS_FIXTURE }}
+          path: .fixture
+          sparse-checkout: scripts/localnet
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: .candidate/package-lock.json
+      - name: Check exact sources and install the candidate's locked dependencies
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$QUALIFICATION_HEAD"
+          test "$(git -C .candidate rev-parse HEAD)" = "$RHOGOV_CANDIDATE"
+          test "$(git -C .fixture rev-parse HEAD)" = "$QOS_FIXTURE"
+          python3 -m unittest discover -s tests/qualification -p test_current_rholo_decisions.py -v
+          npm ci --prefix .candidate
+      - name: Verify exact Rholo build, artifact, archive and binary
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p .runtime
+          gh api "repos/rhovision-org/rholo/actions/runs/$RHOLO_RUN" > .runtime/run.json
+          jq -e --arg run "$RHOLO_RUN" --arg sha "$RHOLO_COMMIT" '
+            (.id|tostring)==$run and .head_sha==$sha and .head_branch=="dev"
+            and .status=="completed" and .conclusion=="success"
+          ' .runtime/run.json
+          gh api "repos/rhovision-org/rholo/actions/artifacts/$RHOLO_ARTIFACT" > .runtime/artifact.json
+          jq -e --arg run "$RHOLO_RUN" --arg sha "$RHOLO_COMMIT" --arg id "$RHOLO_ARTIFACT" --arg digest "sha256:$RHOLO_ZIP_SHA256" '
+            (.id|tostring)==$id and (.workflow_run.id|tostring)==$run
+            and .workflow_run.head_sha==$sha and .workflow_run.head_branch=="dev"
+            and .digest==$digest and .expired==false
+            and .name=="rnode-x86_64-unknown-linux-musl"
+          ' .runtime/artifact.json
+          gh api "repos/rhovision-org/rholo/actions/artifacts/$RHOLO_ARTIFACT/zip" > .runtime/rnode.zip
+          printf '%s  %s\n' "$RHOLO_ZIP_SHA256" .runtime/rnode.zip | sha256sum -c
+          python3 - <<'PY'
+          from zipfile import ZipFile
+          with ZipFile(".runtime/rnode.zip") as archive:
+              if sorted(archive.namelist()) != ["rnode", "rnode.sha256"]:
+                  raise ValueError("unexpected runtime archive members")
+              archive.extractall(".runtime")
+          PY
+          test "$(awk 'NR==1{print $1}' .runtime/rnode.sha256)" = "$RHOLO_BINARY_SHA256"
+          printf '%s  %s\n' "$RHOLO_BINARY_SHA256" .runtime/rnode | sha256sum -c
+          chmod 700 .runtime/rnode
+          jq -n --arg qualification "$QUALIFICATION_HEAD" --arg candidate "$RHOGOV_CANDIDATE" --arg fixture "$QOS_FIXTURE" \
+            --arg rholo "$RHOLO_COMMIT" --arg run "$RHOLO_RUN" --arg artifact "$RHOLO_ARTIFACT" \
+            --arg zip "$RHOLO_ZIP_SHA256" --arg binary "$RHOLO_BINARY_SHA256" \
+            '{qualificationCommit:$qualification,candidateCommit:$candidate,fixtureCommit:$fixture,
+              runtimeCommit:$rholo,rholoRun:$run,rholoArtifact:$artifact,zipSha256:$zip,binarySha256:$binary}' \
+            > qualification-provenance.json
+      - name: Qualify original install and smoke receipts on current disposable Rholo
+        run: |
+          set -euo pipefail
+          sudo unshare --net -- bash -c '
+            set -euo pipefail
+            ip link set lo up
+            uid="$1"; gid="$2"; python="$3"; home="$4"; shift 4
+            exec setpriv --reuid="$uid" --regid="$gid" --clear-groups env -i \
+              PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin HOME="$home" \
+              "$python" tests/qualification/current-rholo-decisions.py "$@"
+          ' bash "$(id -u)" "$(id -g)" "$(command -v python3)" "$RUNNER_TEMP" \
+            --candidate .candidate --fixture .fixture --binary .runtime/rnode --nodejs "$(command -v node)" \
+            --candidate-commit "$RHOGOV_CANDIDATE" --fixture-commit "$QOS_FIXTURE" \
+            --runtime-commit "$RHOLO_COMMIT" --binary-sha256 "$RHOLO_BINARY_SHA256" \
+            --out qualification-decisions.json
+          jq -e --arg candidate "$RHOGOV_CANDIDATE" --arg fixture "$QOS_FIXTURE" --arg sha "$RHOLO_COMMIT" --arg digest "$RHOLO_BINARY_SHA256" '
+            .completed==true and .loopbackOnly==true and .candidateCommit==$candidate and .fixtureCommit==$fixture
+            and .runtimeCommit==$sha and .binarySha256==$digest and .postCount==2 and .peerCount==0
+            and .smokeReadBack==true and .missingReadRefused==true and .repeatEnsureNoPost==true
+            and ([.signedPosts[].stage]==["install","smoke"])
+            and ([.signedPosts[]|(.receiptBeforePost and .upstreamAcknowledged and .settlement.finalized and .settlement.settlementConfirmed)]|all)
+            and ([.signedPosts[].signature]|unique|length)==2 and .proxyErrors==[]
+          ' qualification-decisions.json
+      - name: Retain scoped qualification evidence or failure metadata
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: current-rholo-decision-qualification
+          path: |
+            qualification-provenance.json
+            qualification-decisions.json
+          if-no-files-found: warn
+          retention-days: 14
