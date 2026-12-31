@@ -8,9 +8,9 @@
 // What this file adds over rgov-core is the *where*: one shared Channel/2 contract per
 // Playground chain, named by a small pin file that RhoGov publishes beside its page
 // (`DECISION_PIN_URL`). The Playground is a dev chain that gets reset; a reset changes its
-// genesis and drops every contract. `scripts/playground-decisions.ts ensure` (run daily by
-// the playground-decisions workflow) notices that, installs a fresh contract once, and
-// rewrites the pin. Clients check the pin's genesis against the live node before they
+// genesis and drops every contract. The scheduled workflow only checks the pin;
+// an operator can explicitly run `scripts/playground-decisions.ts ensure` with a
+// durable receipt to install and verify a replacement. Clients check the pin's genesis against the live node before they
 // trust its URI, so a stale pin is refused rather than written through.
 
 import * as core from "./rgov-core.js";
@@ -18,6 +18,43 @@ import { RNode, NodeError, type RhoValue } from "./node";
 import { revAddressOf } from "./keys";
 
 export const PLAYGROUND = "https://playground.rhobot.net";
+// Operator admission, not a replacement for the contract pin or a receipt's
+// original genesis. Reviewed Playground identity (block zero + shard topology),
+// corroborated by BYOID's signing profile on 2026-12-31.
+const PLAYGROUND_PROFILE = Object.freeze({
+  networkId: "playground", shardId: "/playground",
+  genesis: "04627886594c5fd5a213ef7d0caa6ec85801b32ef24b7be2e9162080d6c82cbe",
+});
+const RETIRED_PLAYGROUND_BUILD = "rholo node 0.1.0 (a5259969a7c5673ccdfc5dad97981d0a3607fcf0)";
+/** Fresh public operator writes need the reviewed identity, not first-seen trust.
+ * Loopback fixtures retain their dynamic genesis. Never use this to reinterpret
+ * a retained receipt: recovery checks the receipt's own genesis instead.
+ */
+export async function assertFreshDecisionAdmission(endpoint: string): Promise<string | undefined> {
+  const base = endpoint.replace(/\/+$/, "");
+  if (/^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(base)) return undefined;
+  const fail = () => new DecisionError("Cannot verify the approved Playground identity; do not fund or install");
+  if (base !== PLAYGROUND) throw fail();
+  const get = async (path: string) => {
+    const response = await fetch(base + path, {cache: "no-store", redirect: "error", credentials: "omit", signal: AbortSignal.timeout(10_000)});
+    if (!response.ok) throw fail();
+    return response.json();
+  };
+  try {
+    const status = await get("/api/status");
+    const topology = await get("/api/v1/shards");
+    const zero = await get("/api/blocks/0/0");
+    const rows = Array.isArray(topology?.shards)
+      ? topology.shards.filter((r: { shardId?: string } | null) => r?.shardId === PLAYGROUND_PROFILE.shardId) : [];
+    if (status?.networkId !== PLAYGROUND_PROFILE.networkId || status?.shardId !== PLAYGROUND_PROFILE.shardId ||
+        status?.version?.node === RETIRED_PLAYGROUND_BUILD ||
+        topology?.primaryShard !== PLAYGROUND_PROFILE.shardId ||
+        rows.length !== 1 || rows[0]?.genesisHash !== PLAYGROUND_PROFILE.genesis ||
+        !Array.isArray(zero) || zero.length !== 1 || zero[0]?.blockNumber !== 0 ||
+        zero[0]?.blockHash !== PLAYGROUND_PROFILE.genesis) throw fail();
+    return PLAYGROUND_PROFILE.genesis;
+  } catch { throw fail(); }
+}
 export const DECISION_PIN_SCHEMA = "rhogov.decision-registry/v1";
 /** Served by RhoGov's GitHub Pages deploy from `public/playground-decisions.json`. */
 export const DECISION_PIN_URL = "https://rhovision-org.github.io/rhogov/playground-decisions.json";
@@ -94,15 +131,16 @@ export async function checkDecisionPin(pin: DecisionPin, node = new RNode(pin.en
   if (status.networkId !== pin.networkId || status.shardId !== pin.shardId)
     return { ok: false, reason: "wrong-network", detail: `${status.networkId} ${status.shardId}` };
   const genesis = await node.genesis();
-  if (!genesis || genesis.toLowerCase() !== pin.genesisBlockHash)
-    return { ok: false, reason: "reset", detail: `live genesis ${genesis ?? "unknown"}` };
+  if (!genesis) return { ok: false, reason: "unreachable", detail: "genesis unavailable" };
+  if (genesis.toLowerCase() !== pin.genesisBlockHash)
+    return { ok: false, reason: "reset", detail: `live genesis ${genesis}` };
   try {
     const probe = core.channelIdOf(pin.installedBy, decisionChannelName("0".repeat(64)));
     const v = first(await node.explore(core.channelInfoProgram(pin.channels, probe)));
     if (!Array.isArray(v) || v[0] !== "gov-error" || v[1] !== "no such channel")
       return { ok: false, reason: "no-contract", detail: JSON.stringify(v).slice(0, 200) };
   } catch (e) {
-    return { ok: false, reason: "no-contract", detail: String((e as Error).message ?? e) };
+    return { ok: false, reason: "unreachable", detail: String((e as Error).message ?? e) };
   }
   return { ok: true, height: status.latestBlockNumber ?? 0 };
 }
@@ -112,16 +150,17 @@ export async function checkDecisionPin(pin: DecisionPin, node = new RNode(pin.en
  * Costs one deploy (~400k phlo). The key only gains the contract's admin facet;
  * every channel in it is still owned by whoever opened it.
  */
-export async function installDecisionRegistry(key: string, endpoint = PLAYGROUND, onTick?: (s: string) => void): Promise<DecisionPin> {
-  const probe = new RNode(endpoint);
-  const status = await probe.status();
-  const genesis = (await probe.genesis())?.toLowerCase();
-  if (!genesis || !HEX64.test(genesis)) throw new DecisionError("The node did not report its genesis");
-  const node = new RNode(endpoint, genesis);
-  let deploy = "";
-  const v = await node.deploy(`new return in {\n${core.installChannelProgram()}\n}`, key, {
-    phloLimit: 1_000_000, onTick, onSubmitted: (sig) => { deploy = sig; },
-  });
+/** Public, non-secret metadata persisted before the signed install POST. */
+export type InstallReceipt = Omit<DecisionPin, "channels">;
+
+export function parseInstallReceipt(v: unknown, endpoint = PLAYGROUND): InstallReceipt {
+  const p = parseDecisionPin({ ...(v as object), channels: "rho:id:pending" }, endpoint);
+  return { schema: p.schema, network: p.network, endpoint: p.endpoint, networkId: p.networkId,
+    shardId: p.shardId, genesisBlockHash: p.genesisBlockHash, installedBy: p.installedBy,
+    installDeploy: p.installDeploy, installedAt: p.installedAt };
+}
+
+function installedPin(receipt: InstallReceipt, v: RhoValue[]): DecisionPin {
   let uri = "";
   const visit = (x: RhoValue): void => {
     if (!Array.isArray(x)) return;
@@ -130,11 +169,53 @@ export async function installDecisionRegistry(key: string, endpoint = PLAYGROUND
   };
   v.forEach(visit);
   if (!URI.test(uri)) throw new DecisionError(`Install landed without a Channel URI: ${JSON.stringify(v).slice(0, 200)}`);
-  return parseDecisionPin({
-    schema: DECISION_PIN_SCHEMA, network: "playground", endpoint, networkId: status.networkId ?? "",
-    shardId: status.shardId ?? "", genesisBlockHash: genesis, channels: uri, installedBy: revAddressOf(key),
-    installDeploy: deploy, installedAt: new Date().toISOString(),
-  }, endpoint);
+  return parseDecisionPin({ ...receipt, channels: uri }, receipt.endpoint);
+}
+
+export async function assertDecisionIdentity(receipt: InstallReceipt, node = new RNode(receipt.endpoint, receipt.genesisBlockHash)): Promise<void> {
+  const status = await node.status();
+  const genesis = (await node.genesis())?.toLowerCase();
+  if (status.networkId !== receipt.networkId || status.shardId !== receipt.shardId ||
+      genesis !== receipt.genesisBlockHash)
+    throw new DecisionError("Pending decision receipt belongs to another or unverifiable chain; do not resubmit it");
+}
+
+/** Recover only the original finalized execution, with no signing key or new POST. */
+export async function resumeDecisionRegistry(receipt: InstallReceipt, onTick?: (s: string) => void,
+    node = new RNode(receipt.endpoint, receipt.genesisBlockHash)): Promise<DecisionPin> {
+  await assertDecisionIdentity(receipt, node);
+  const result = await node.outcome(receipt.installDeploy, { onTick });
+  await assertDecisionIdentity(receipt, node);
+  return installedPin(receipt, result);
+}
+
+export async function installDecisionRegistry(key: string, endpoint = PLAYGROUND,
+    onTick?: (s: string) => void, onSubmitted?: (receipt: InstallReceipt) => void,
+    approvedGenesis?: string): Promise<DecisionPin> {
+  const probe = new RNode(endpoint);
+  const status = await probe.status();
+  const genesis = (await probe.genesis())?.toLowerCase();
+  if (!genesis || !HEX64.test(genesis)) throw new DecisionError("The node did not report its genesis");
+  if (approvedGenesis && (genesis !== approvedGenesis || status.networkId !== PLAYGROUND_PROFILE.networkId ||
+      status.shardId !== PLAYGROUND_PROFILE.shardId))
+    throw new DecisionError("Cannot verify the approved Playground identity; do not install");
+  const node = new RNode(endpoint, genesis);
+  let receipt: InstallReceipt | undefined;
+  const v = await node.deploy(`new return in {
+${core.installChannelProgram()}
+}`, key, {
+    phloLimit: 1_000_000, onTick, onSubmitted: (sig, signedGenesis) => {
+      if (signedGenesis !== genesis) throw new DecisionError("Install signer changed genesis");
+      receipt = parseInstallReceipt({
+        schema: DECISION_PIN_SCHEMA, network: "playground", endpoint, networkId: status.networkId ?? "",
+        shardId: status.shardId ?? "", genesisBlockHash: genesis, installedBy: revAddressOf(key),
+        installDeploy: sig, installedAt: new Date().toISOString(),
+      }, endpoint);
+      onSubmitted?.(receipt);
+    },
+  });
+  if (!receipt) throw new DecisionError("No signed install receipt was made");
+  return installedPin(receipt, v);
 }
 
 /**
