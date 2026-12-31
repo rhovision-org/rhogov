@@ -89,8 +89,12 @@ jobs:
             sleep 2
           done
           pin="$RUNNER_TEMP/quiet-pin.json"
+          RHOGOV_KEY="$(grep '^deployer=' quantum-os/scripts/localnet/pk.txt | cut -d= -f2)" npx tsx tests/qualification/prime-quiet-node.ts
           npx tsx scripts/playground-decisions.ts ensure --node http://127.0.0.1:40403 --pin "$pin"
-          npx tsx scripts/playground-decisions.ts survey --node http://127.0.0.1:40403 | jq -e '.installs | length == 1'
+          npx tsx scripts/playground-decisions.ts survey --node http://127.0.0.1:40403 > survey.json
+          jq -e '.answers and (.installs | length == 1)' survey.json
+          npx tsx scripts/playground-decisions.ts adopt "$(jq -r '.installs[0].signature' survey.json)" --node http://127.0.0.1:40403 --pin "$RUNNER_TEMP/adopted.json"
+          diff <(jq -S 'del(.installedAt)' "$pin") <(jq -S 'del(.installedAt)' "$RUNNER_TEMP/adopted.json")
       - if: failure()
         uses: actions/upload-artifact@v4
         with: { name: decisions-localnet, path: "rnode*.log", retention-days: 7 }

@@ -6,7 +6,7 @@
 //   npx tsx scripts/playground-decisions.ts read    <rev address>/qos-decision-<64 hex>
 //
 //   npx tsx scripts/playground-decisions.ts survey  [--from <block>]
-//   npx tsx scripts/playground-decisions.ts adopt   <install signature> --receipt <file>
+//   npx tsx scripts/playground-decisions.ts adopt   <install signature> [--pin public/playground-decisions.json]
 //
 // check   Read-only. Exit 0 when the pin names a live contract on the live genesis,
 //         2 when the Playground was reset or the contract is missing, 1 when the node
@@ -19,8 +19,8 @@
 //         one, so while a write waits for finality this sends a few empty `Nil` deploys.
 // survey  Read-only. Whether the node keeps making blocks, how far finality lags, and every
 //         Channel/2 install already on the chain made by this exact program.
-// adopt   Sends nothing. Writes the receipt of an install `survey` found, so `ensure`
-//         finishes that one instead of sending another.
+// adopt   Sends nothing to the node. Pins a finalized install `survey` found, after
+//         checking that its contract answers.
 import { readFileSync, existsSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { pathToFileURL } from "node:url";
@@ -202,42 +202,38 @@ export async function ensure(journal: DecisionJournal, endpoint: string, pinPath
   });
 }
 
-function assertReceiptPath() {
-  if (resolve(journal.path) === resolve(pinPath) || ["public", "dist"].some(d => resolve(journal.path).startsWith(resolve(d) + sep)))
-    throw new Error("Keep pending receipts separate from the pin and outside public/dist");
-}
-
 async function main(): Promise<number> {
   switch (cmd) {
     case "check": return check();
     case "survey": {
       const s = await surveyDecisionChain(endpoint, from);
-      console.log(JSON.stringify({ ...s, installs: s.installs.map(({ receipt, ...i }) =>
+      const usable = s.installs.find((i) => i.stage === "finalizedSuccess");
+      const newest = usable ? await resumeDecisionRegistry(usable.receipt) : null;
+      console.log(JSON.stringify({ ...s, newest, answers: newest && (await checkDecisionPin(newest)).ok, installs: s.installs.map(({ receipt, ...i }) =>
         ({ ...i, installedBy: receipt.installedBy, installedAt: receipt.installedAt, signature: receipt.installDeploy })) }, null, 2));
       if (s.autopropose === false) log("autopropose is off: the newest write cannot finalize until another deploy arrives");
       return 0;
     }
     case "adopt": {
-      const sig = rest[0] ?? "";
-      if (!receiptPath || !sig) { log("usage: adopt <install signature> --receipt <file>"); return 1; }
-      assertReceiptPath();
-      return journal.locked(async () => {
-        if (journal.read()) throw new Error("This receipt already tracks a write; finish it with ensure first");
-        const approved = await assertFreshDecisionAdmission(endpoint);
-        const s = await surveyDecisionChain(endpoint, from);
-        const found = s.installs.find((i) => i.receipt.installDeploy === sig);
-        if (!found) throw new Error("No install by this exact program has that signature");
-        if (found.errored) throw new Error("That install failed; choose another");
-        if (approved && found.receipt.genesisBlockHash !== approved) throw new Error("That install is on another chain");
-        journal.write({ stage: "install", receipt: found.receipt, admission: "acknowledged" });
-        log(`adopted the install from ${found.receipt.installedBy} in block ${found.block} (${found.stage}); now run ensure with the same --receipt`);
-        return 0;
-      });
+      if (!rest[0]) { log("usage: adopt <install signature> [--pin <file>]"); return 1; }
+      const approved = await assertFreshDecisionAdmission(endpoint);
+      const s = await surveyDecisionChain(endpoint, from);
+      if (approved && s.genesis !== approved) throw new Error("That install is on another chain");
+      const found = s.installs.find((i) => i.receipt.installDeploy === rest[0]);
+      if (!found) throw new Error("No install by this exact program has that signature");
+      if (found.stage !== "finalizedSuccess") throw new Error(`That install is ${found.stage}, not final; choose another`);
+      const pin = await resumeDecisionRegistry(found.receipt);
+      const live = await checkDecisionPin(pin);
+      if (!live.ok) throw new Error(`The contract does not answer (${live.reason}): ${live.detail}`);
+      durableJson(pinPath, pin);
+      console.log(JSON.stringify(pin, null, 2));
+      return 0;
     }
     case "ensure": {
       if (!receiptPath && !/^(http:\/\/(127\.0\.0\.1|localhost)(:\d+)?|https:\/\/(127\.0\.0\.1|localhost)(:\d+)?)$/.test(endpoint))
         throw new Error("Live repair requires an explicit durable --receipt outside public/dist");
-      assertReceiptPath();
+      if (resolve(journal.path) === resolve(pinPath) || ["public", "dist"].some(d => resolve(journal.path).startsWith(resolve(d) + sep)))
+        throw new Error("Keep pending receipts separate from the pin and outside public/dist");
       return ensure(journal, endpoint, pinPath);
     }
     case "publish": {

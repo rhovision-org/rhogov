@@ -41,12 +41,12 @@ npx tsx scripts/playground-decisions.ts ensure --receipt scratch/decision.pendin
 Look first, because an earlier install may already be there:
 ```sh
 npx tsx scripts/playground-decisions.ts survey
-npx tsx scripts/playground-decisions.ts adopt <signature> --receipt scratch/decision.pending.json
+npx tsx scripts/playground-decisions.ts adopt <signature>
 ```
 `survey` is read-only. It lists every install on the chain made by this exact program, and
-says whether the node keeps making blocks. `adopt` sends nothing: it writes the receipt of
-an install you pick, and `ensure` then finishes that one instead of sending another. Adopt
-only an install made by one of our own runs, because its installer keeps the contract's
+says whether the node keeps making blocks. `adopt` sends nothing to the node: it checks that
+a finalized install's contract answers and writes the pin for it, so no new install is
+needed. Adopt only an install made by one of our own runs, because its installer keeps the contract's
 admin facet; the `installedBy` address says who that was.
 
 **A quiet Playground does not finalize.** A block becomes final only once later blocks
