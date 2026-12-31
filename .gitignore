@@ -3,3 +3,8 @@ dist/
 scratch/
 test-results/
 playwright-report/
+
+# Non-secret operational receipts belong to the durable operator workspace.
+*.pending.json
+*.pending.json.lock
+*.pending.json.*.tmp

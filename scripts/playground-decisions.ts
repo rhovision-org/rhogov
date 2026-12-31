@@ -8,17 +8,21 @@
 // check   Read-only. Exit 0 when the pin names a live contract on the live genesis,
 //         2 when the Playground was reset or the contract is missing, 1 when the node
 //         is unreachable or serves another network.
-// ensure  check, and only on exit 2: fund a fresh throwaway key from the faucet, install
-//         one Channel/2 contract, publish and read back one smoke decision, then rewrite
-//         the pin. One install per Playground reset; nothing is sent when the pin is good.
-import { readFileSync, writeFileSync, existsSync } from "node:fs";
+// ensure  resume a durable signed receipt first, otherwise check the pin. Only on a
+//         stale/missing pin, fund a throwaway key, install Channel/2 and verify a smoke.
+//         Never retry an uncertain signed install/smoke with a new signature.
+//         Live repair requires explicit --receipt outside the published artifact.
+import { readFileSync, existsSync } from "node:fs";
 import { createHash } from "node:crypto";
+import { pathToFileURL } from "node:url";
+import { resolve, sep } from "node:path";
 import {
-  PLAYGROUND, checkDecisionPin, installDecisionRegistry, parseDecisionPin,
+  PLAYGROUND, assertDecisionIdentity, checkDecisionPin, installDecisionRegistry, resumeDecisionRegistry, parseDecisionPin, decisionId,
   publishDecision, readDecision, type DecisionPin,
 } from "../src/chain/decisions";
 import { generateKey, isValidKey, revAddressOf } from "../src/chain/keys";
 import { RNode } from "../src/chain/node";
+import { DecisionJournal, durableJson, type PendingDecision } from "./decision-receipt";
 
 const args = process.argv.slice(2);
 const flag = (name: string, dflt: string) => {
@@ -28,6 +32,8 @@ const flag = (name: string, dflt: string) => {
 const pinPath = flag("--pin", "public/playground-decisions.json");
 // --node points at a disposable localnet in CI; the published pin is always the Playground's.
 const endpoint = flag("--node", PLAYGROUND).replace(/\/+$/, "");
+const receiptPath = flag("--receipt", "");
+const journal = new DecisionJournal(receiptPath || pinPath + ".pending.json", endpoint);
 const [cmd, ...rest] = args;
 const log = (...m: unknown[]) => console.error(...m);
 
@@ -76,29 +82,86 @@ async function fund(key: string) {
   throw new Error("faucet funds did not arrive within 10 minutes");
 }
 
-async function ensure(): Promise<number> {
-  const state = await check();
-  if (state !== 2) return state;
-  const key = process.env.RHOGOV_KEY && isValidKey(process.env.RHOGOV_KEY) ? process.env.RHOGOV_KEY : generateKey();
-  await fund(key);
-  const pin = await installDecisionRegistry(key, endpoint, (s) => log(`install: ${s}`));
-  log(`installed Channel/2 at ${pin.channels} on genesis ${pin.genesisBlockHash}`);
-  // Prove the write and read paths before telling anyone to use them.
-  const smokeKey = createHash("sha256").update(`rhogov-decision-smoke/${pin.genesisBlockHash}`).digest("hex");
-  const text = JSON.stringify({ schema: "rhogov.decision-smoke/v1", genesis: pin.genesisBlockHash, at: pin.installedAt });
-  const { id } = await publishDecision(pin, key, smokeKey, text, { onTick: (s) => log(`smoke: ${s}`) });
-  const back = await readDecision(pin, id);
-  if (!back || back.text !== text || !back.closed) throw new Error(`smoke read-back mismatch: ${JSON.stringify(back)}`);
-  log(`smoke decision ${id} read back`);
-  writeFileSync(pinPath, JSON.stringify(pin, null, 2) + "\n");
-  console.log(JSON.stringify({ updated: pinPath, channels: pin.channels, genesis: pin.genesisBlockHash, smoke: id }));
-  return 0;
+const ensureIO = {
+  check, fund, install: installDecisionRegistry, resume: resumeDecisionRegistry,
+  identity: assertDecisionIdentity, publish: publishDecision, read: readDecision,
+  newKey: () => process.env.RHOGOV_KEY && isValidKey(process.env.RHOGOV_KEY) ? process.env.RHOGOV_KEY : generateKey(),
+  outcome: (endpoint: string, genesis: string, sig: string) => new RNode(endpoint, genesis).outcome(sig),
+};
+export async function ensure(journal: DecisionJournal, endpoint: string, pinPath: string, io = ensureIO): Promise<number> {
+  return journal.locked(async () => {
+    let pending = journal.read();
+    let key: string | undefined;
+    const freshKey = io.newKey;
+    const tick = (prefix: string, state: string) => {
+      log(`${prefix}: ${state}`);
+      if (state === "submitted" && pending && pending.stage !== "installed") {
+        pending = { ...pending, admission: "acknowledged" };
+        journal.write(pending);
+      }
+    };
+    if (!pending) {
+      const state = await io.check();
+      if (state !== 2) return state;
+      key = freshKey();
+      await io.fund(key);
+      const pin = await io.install(key, endpoint, (s) => tick("install", s), (receipt) => {
+        pending = { stage: "install", receipt, admission: "unknown" };
+        journal.write(pending); // before POST, not after observing acceptance
+      });
+      pending = { stage: "installed", pin };
+      journal.write(pending);
+    }
+    if (pending.stage === "install") {
+      log(`resuming existing install ${pending.receipt.installDeploy}; no new install POST`);
+      const pin = await io.resume(pending.receipt, (s) => log(`install: ${s}`));
+      pending = { stage: "installed", pin };
+      journal.write(pending);
+    }
+    const pin = pending.pin;
+    await io.identity(pin);
+    const smokeKey = createHash("sha256").update(`rhogov-decision-smoke/${pin.genesisBlockHash}`).digest("hex");
+    const text = JSON.stringify({ schema: "rhogov.decision-smoke/v1", genesis: pin.genesisBlockHash, at: pin.installedAt });
+    if (pending.stage === "installed") {
+      if (!key) { key = freshKey(); await io.fund(key); }
+      const publisher = revAddressOf(key);
+      await io.publish(pin, key, smokeKey, text, {
+        onTick: (s) => tick("smoke", s),
+        onSubmitted: (signature) => {
+          pending = { stage: "smoke", pin, signature, publisher, admission: "unknown" };
+          journal.write(pending);
+        },
+      });
+    }
+    // Even a newly successful write is validated through its durable receipt.
+    const smoke = journal.read();
+    if (!smoke || smoke.stage !== "smoke") throw new Error("No signed smoke receipt was made");
+    const id = decisionId(smoke.publisher, smokeKey);
+    const result = await io.outcome(endpoint, pin.genesisBlockHash, smoke.signature);
+    if (!result.some((x) => Array.isArray(x) && x[0] === "decision-recorded" && x[1] === id && x[2] === 1))
+      throw new Error("Smoke receipt did not record the expected decision");
+    await io.identity(pin);
+    const back = await io.read(pin, id);
+    if (!back || back.owner !== smoke.publisher || back.by !== smoke.publisher || back.text !== text || !back.closed)
+      throw new Error(`smoke read-back mismatch: ${JSON.stringify(back)}`);
+    log(`smoke decision ${id} read back`);
+    durableJson(pinPath, pin);
+    journal.clear();
+    console.log(JSON.stringify({ updated: pinPath, channels: pin.channels, genesis: pin.genesisBlockHash, smoke: id }));
+    return 0;
+  });
 }
 
 async function main(): Promise<number> {
   switch (cmd) {
     case "check": return check();
-    case "ensure": return ensure();
+    case "ensure": {
+      if (!receiptPath && !/^(http:\/\/(127\.0\.0\.1|localhost)(:\d+)?|https:\/\/(127\.0\.0\.1|localhost)(:\d+)?)$/.test(endpoint))
+        throw new Error("Live repair requires an explicit durable --receipt outside public/dist");
+      if (resolve(journal.path) === resolve(pinPath) || ["public", "dist"].some(d => resolve(journal.path).startsWith(resolve(d) + sep)))
+        throw new Error("Keep pending receipts separate from the pin and outside public/dist");
+      return ensure(journal, endpoint, pinPath);
+    }
     case "publish": {
       const [dkey, file] = rest;
       const key = process.env.RHOGOV_KEY ?? "";
@@ -122,4 +185,5 @@ async function main(): Promise<number> {
   }
 }
 
-main().then((code) => process.exit(code), (e) => { log(e instanceof Error ? e.message : e); process.exit(1); });
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)
+  main().then((code) => process.exit(code), (e) => { log(e instanceof Error ? e.message : e); process.exit(1); });

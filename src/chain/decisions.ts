@@ -8,9 +8,9 @@
 // What this file adds over rgov-core is the *where*: one shared Channel/2 contract per
 // Playground chain, named by a small pin file that RhoGov publishes beside its page
 // (`DECISION_PIN_URL`). The Playground is a dev chain that gets reset; a reset changes its
-// genesis and drops every contract. `scripts/playground-decisions.ts ensure` (run daily by
-// the playground-decisions workflow) notices that, installs a fresh contract once, and
-// rewrites the pin. Clients check the pin's genesis against the live node before they
+// genesis and drops every contract. The scheduled workflow only checks the pin;
+// an operator can explicitly run `scripts/playground-decisions.ts ensure` with a
+// durable receipt to install and verify a replacement. Clients check the pin's genesis against the live node before they
 // trust its URI, so a stale pin is refused rather than written through.
 
 import * as core from "./rgov-core.js";
@@ -94,15 +94,16 @@ export async function checkDecisionPin(pin: DecisionPin, node = new RNode(pin.en
   if (status.networkId !== pin.networkId || status.shardId !== pin.shardId)
     return { ok: false, reason: "wrong-network", detail: `${status.networkId} ${status.shardId}` };
   const genesis = await node.genesis();
-  if (!genesis || genesis.toLowerCase() !== pin.genesisBlockHash)
-    return { ok: false, reason: "reset", detail: `live genesis ${genesis ?? "unknown"}` };
+  if (!genesis) return { ok: false, reason: "unreachable", detail: "genesis unavailable" };
+  if (genesis.toLowerCase() !== pin.genesisBlockHash)
+    return { ok: false, reason: "reset", detail: `live genesis ${genesis}` };
   try {
     const probe = core.channelIdOf(pin.installedBy, decisionChannelName("0".repeat(64)));
     const v = first(await node.explore(core.channelInfoProgram(pin.channels, probe)));
     if (!Array.isArray(v) || v[0] !== "gov-error" || v[1] !== "no such channel")
       return { ok: false, reason: "no-contract", detail: JSON.stringify(v).slice(0, 200) };
   } catch (e) {
-    return { ok: false, reason: "no-contract", detail: String((e as Error).message ?? e) };
+    return { ok: false, reason: "unreachable", detail: String((e as Error).message ?? e) };
   }
   return { ok: true, height: status.latestBlockNumber ?? 0 };
 }
@@ -112,16 +113,17 @@ export async function checkDecisionPin(pin: DecisionPin, node = new RNode(pin.en
  * Costs one deploy (~400k phlo). The key only gains the contract's admin facet;
  * every channel in it is still owned by whoever opened it.
  */
-export async function installDecisionRegistry(key: string, endpoint = PLAYGROUND, onTick?: (s: string) => void): Promise<DecisionPin> {
-  const probe = new RNode(endpoint);
-  const status = await probe.status();
-  const genesis = (await probe.genesis())?.toLowerCase();
-  if (!genesis || !HEX64.test(genesis)) throw new DecisionError("The node did not report its genesis");
-  const node = new RNode(endpoint, genesis);
-  let deploy = "";
-  const v = await node.deploy(`new return in {\n${core.installChannelProgram()}\n}`, key, {
-    phloLimit: 1_000_000, onTick, onSubmitted: (sig) => { deploy = sig; },
-  });
+/** Public, non-secret metadata persisted before the signed install POST. */
+export type InstallReceipt = Omit<DecisionPin, "channels">;
+
+export function parseInstallReceipt(v: unknown, endpoint = PLAYGROUND): InstallReceipt {
+  const p = parseDecisionPin({ ...(v as object), channels: "rho:id:pending" }, endpoint);
+  return { schema: p.schema, network: p.network, endpoint: p.endpoint, networkId: p.networkId,
+    shardId: p.shardId, genesisBlockHash: p.genesisBlockHash, installedBy: p.installedBy,
+    installDeploy: p.installDeploy, installedAt: p.installedAt };
+}
+
+function installedPin(receipt: InstallReceipt, v: RhoValue[]): DecisionPin {
   let uri = "";
   const visit = (x: RhoValue): void => {
     if (!Array.isArray(x)) return;
@@ -130,11 +132,49 @@ export async function installDecisionRegistry(key: string, endpoint = PLAYGROUND
   };
   v.forEach(visit);
   if (!URI.test(uri)) throw new DecisionError(`Install landed without a Channel URI: ${JSON.stringify(v).slice(0, 200)}`);
-  return parseDecisionPin({
-    schema: DECISION_PIN_SCHEMA, network: "playground", endpoint, networkId: status.networkId ?? "",
-    shardId: status.shardId ?? "", genesisBlockHash: genesis, channels: uri, installedBy: revAddressOf(key),
-    installDeploy: deploy, installedAt: new Date().toISOString(),
-  }, endpoint);
+  return parseDecisionPin({ ...receipt, channels: uri }, receipt.endpoint);
+}
+
+export async function assertDecisionIdentity(receipt: InstallReceipt, node = new RNode(receipt.endpoint, receipt.genesisBlockHash)): Promise<void> {
+  const status = await node.status();
+  const genesis = (await node.genesis())?.toLowerCase();
+  if (status.networkId !== receipt.networkId || status.shardId !== receipt.shardId ||
+      genesis !== receipt.genesisBlockHash)
+    throw new DecisionError("Pending decision receipt belongs to another or unverifiable chain; do not resubmit it");
+}
+
+/** Recover only the original finalized execution, with no signing key or new POST. */
+export async function resumeDecisionRegistry(receipt: InstallReceipt, onTick?: (s: string) => void,
+    node = new RNode(receipt.endpoint, receipt.genesisBlockHash)): Promise<DecisionPin> {
+  await assertDecisionIdentity(receipt, node);
+  const result = await node.outcome(receipt.installDeploy, { onTick });
+  await assertDecisionIdentity(receipt, node);
+  return installedPin(receipt, result);
+}
+
+export async function installDecisionRegistry(key: string, endpoint = PLAYGROUND,
+    onTick?: (s: string) => void, onSubmitted?: (receipt: InstallReceipt) => void): Promise<DecisionPin> {
+  const probe = new RNode(endpoint);
+  const status = await probe.status();
+  const genesis = (await probe.genesis())?.toLowerCase();
+  if (!genesis || !HEX64.test(genesis)) throw new DecisionError("The node did not report its genesis");
+  const node = new RNode(endpoint, genesis);
+  let receipt: InstallReceipt | undefined;
+  const v = await node.deploy(`new return in {
+${core.installChannelProgram()}
+}`, key, {
+    phloLimit: 1_000_000, onTick, onSubmitted: (sig, signedGenesis) => {
+      if (signedGenesis !== genesis) throw new DecisionError("Install signer changed genesis");
+      receipt = parseInstallReceipt({
+        schema: DECISION_PIN_SCHEMA, network: "playground", endpoint, networkId: status.networkId ?? "",
+        shardId: status.shardId ?? "", genesisBlockHash: genesis, installedBy: revAddressOf(key),
+        installDeploy: sig, installedAt: new Date().toISOString(),
+      }, endpoint);
+      onSubmitted?.(receipt);
+    },
+  });
+  if (!receipt) throw new DecisionError("No signed install receipt was made");
+  return installedPin(receipt, v);
 }
 
 /**
