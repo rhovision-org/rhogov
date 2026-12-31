@@ -85,9 +85,10 @@ jobs:
           QOS_RNODE_DATA="$RUNNER_TEMP/decisions-quiet" bash run-quiet-node.sh --rhogov --fresh > "$GITHUB_WORKSPACE/rnode-quiet.log" 2>&1 &
           cd "$GITHUB_WORKSPACE"
           for i in $(seq 1 60); do
-            curl -fsS http://127.0.0.1:40403/api/status | jq -e '.autopropose == false and .proposeOnDeploy == true' && break
+            curl -fsS http://127.0.0.1:40403/api/blocks/0/0 | jq -e 'any(.[]; .blockNumber == 0 and (.blockHash | length) == 64)' && break
             sleep 2
           done
+          curl -fsS http://127.0.0.1:40403/api/status | jq -e '.autopropose == false and .proposeOnDeploy == true'
           pin="$RUNNER_TEMP/quiet-pin.json"
           RHOGOV_KEY="$(grep '^deployer=' quantum-os/scripts/localnet/pk.txt | cut -d= -f2)" npx tsx tests/qualification/prime-quiet-node.ts
           npx tsx scripts/playground-decisions.ts ensure --node http://127.0.0.1:40403 --pin "$pin"
