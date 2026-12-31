@@ -14,7 +14,7 @@ jobs:
     timeout-minutes: 45
     env:
       QUALIFICATION_HEAD: ${{ github.event.pull_request.head.sha }}
-      RHOGOV_CANDIDATE: 24017b51fd06c27901168b442cddf4686f3b2c07
+      RHOGOV_CANDIDATE: 620810c16017e2042be74fe271d23fd70b42ee88
       QOS_FIXTURE: c447a904a742ab6d77a5298fd4a7de97e077fbff
       RHOLO_COMMIT: 54bcb4c041f63dd7fbd5042de56acbf610bf3f8d
       RHOLO_RUN: '52948810041'
