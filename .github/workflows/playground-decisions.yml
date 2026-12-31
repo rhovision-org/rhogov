@@ -68,10 +68,32 @@ jobs:
           ! npx tsx scripts/playground-decisions.ts read "$(jq -r .installedBy "$pin")/qos-decision-$(printf '0%.0s' {1..64})" --node http://127.0.0.1:40403 --pin "$pin"
       - name: Playground, read-only
         continue-on-error: true
-        run: npx tsx scripts/playground-decisions.ts check | tee -a "$GITHUB_STEP_SUMMARY"
+        run: |
+          npx tsx scripts/playground-decisions.ts survey | tee -a "$GITHUB_STEP_SUMMARY"
+          npx tsx scripts/playground-decisions.ts check | tee -a "$GITHUB_STEP_SUMMARY"
+      # The Playground makes a block only when a deploy arrives, so its newest block stays
+      # unfinalized. The node above proposes on a timer and hides that; this one does not.
+      - name: Install, publish, read back (quiet node, like the Playground)
+        shell: bash
+        run: |
+          set -euo pipefail
+          pkill -x rnode || true
+          for i in $(seq 1 30); do pgrep -x rnode >/dev/null || break; sleep 1; done
+          cd quantum-os/scripts/localnet
+          sed 's/--autopropose/--propose-on-deploy/' run-node.sh > run-quiet-node.sh
+          grep -q -- '--propose-on-deploy' run-quiet-node.sh
+          QOS_RNODE_DATA="$RUNNER_TEMP/decisions-quiet" bash run-quiet-node.sh --rhogov --fresh > "$GITHUB_WORKSPACE/rnode-quiet.log" 2>&1 &
+          cd "$GITHUB_WORKSPACE"
+          for i in $(seq 1 60); do
+            curl -fsS http://127.0.0.1:40403/api/status | jq -e '.autopropose == false and .proposeOnDeploy == true' && break
+            sleep 2
+          done
+          pin="$RUNNER_TEMP/quiet-pin.json"
+          npx tsx scripts/playground-decisions.ts ensure --node http://127.0.0.1:40403 --pin "$pin"
+          npx tsx scripts/playground-decisions.ts survey --node http://127.0.0.1:40403 | jq -e '.installs | length == 1'
       - if: failure()
         uses: actions/upload-artifact@v4
-        with: { name: decisions-localnet, path: rnode.log, retention-days: 7 }
+        with: { name: decisions-localnet, path: "rnode*.log", retention-days: 7 }
 
   # Scheduled/manual runs on main are diagnostics only. A hosted runner cannot
   # safely recover a possibly submitted install across interruption.
@@ -86,4 +108,6 @@ jobs:
       - run: npm ci
       - name: Check the live pin without writing
         shell: bash
-        run: npx tsx scripts/playground-decisions.ts check | tee -a "$GITHUB_STEP_SUMMARY"
+        run: |
+          npx tsx scripts/playground-decisions.ts survey | tee -a "$GITHUB_STEP_SUMMARY" || true
+          npx tsx scripts/playground-decisions.ts check | tee -a "$GITHUB_STEP_SUMMARY"

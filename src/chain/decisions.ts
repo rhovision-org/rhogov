@@ -15,7 +15,7 @@
 
 import * as core from "./rgov-core.js";
 import { RNode, NodeError, type RhoValue } from "./node";
-import { revAddressOf } from "./keys";
+import { revAddressOf, revAddressOfPublicKey } from "./keys";
 
 export const PLAYGROUND = "https://playground.rhobot.net";
 // Operator admission, not a replacement for the contract pin or a receipt's
@@ -180,6 +180,66 @@ export async function assertDecisionIdentity(receipt: InstallReceipt, node = new
     throw new DecisionError("Pending decision receipt belongs to another or unverifiable chain; do not resubmit it");
 }
 
+/** The exact program an install signs; an earlier install is recognised by it. */
+export const decisionInstallTerm = () => `new return in {
+${core.installChannelProgram()}
+}`;
+
+/** An install already on the chain, as a receipt `resumeDecisionRegistry` can finish. */
+export interface FoundInstall { receipt: InstallReceipt; block: number; errored: boolean; stage: string }
+
+export interface ChainSurvey {
+  tip: number;
+  /** Height of the last finalized block, or null when the node does not say. */
+  finalized: number | null;
+  autopropose: boolean | null;
+  proposeOnDeploy: boolean | null;
+  genesis: string;
+  installs: FoundInstall[];
+}
+
+/**
+ * Read-only look at a chain: can it finalize a write right now, and does it already hold
+ * a Channel/2 install made by this exact program? Reads blocks `from`..tip, newest installs first.
+ */
+export async function surveyDecisionChain(endpoint = PLAYGROUND, from = 1): Promise<ChainSurvey> {
+  const base = endpoint.replace(/\/+$/, "");
+  const get = async (path: string) => {
+    const r = await fetch(base + path, { cache: "no-store", redirect: "error", signal: AbortSignal.timeout(30_000) });
+    if (!r.ok) throw new DecisionError(`${path}: HTTP ${r.status}`);
+    return r.json();
+  };
+  const status = await get("/api/status");
+  const zero = await get("/api/blocks/0/0");
+  const genesis = String(zero?.[0]?.blockHash ?? "").toLowerCase();
+  if (!HEX64.test(genesis)) throw new DecisionError("The node did not report its genesis");
+  const tip = Number(status.latestBlockNumber ?? 0);
+  const last = await get("/api/last-finalized-block").catch(() => null);
+  const finalized = last?.blockInfo?.blockNumber ?? null;
+  const term = decisionInstallTerm();
+  const installs: FoundInstall[] = [];
+  const STEP = 40; // under the node's block-range limit
+  for (let lo = Math.max(1, from); lo <= tip; lo += STEP) {
+    const rows = await get(`/api/blocks/${lo}/${Math.min(tip, lo + STEP - 1)}`) as { blockHash: string; blockNumber: number; deployCount: number }[];
+    for (const row of rows.filter((b) => b.deployCount > 0)) {
+      const { deploys } = await get(`/api/block/${row.blockHash}`) as { deploys: { term: string; sig: string; deployer: string; timestamp: number; errored: boolean }[] };
+      for (const d of deploys.filter((x) => x.term === term)) {
+        const s = await get(`/api/v1/deploy-settlement/${d.sig}`).catch(() => null);
+        installs.push({
+          block: row.blockNumber, errored: d.errored, stage: String(s?.stage ?? "unknown"),
+          receipt: parseInstallReceipt({
+            schema: DECISION_PIN_SCHEMA, network: "playground", endpoint: base, networkId: status.networkId,
+            shardId: status.shardId, genesisBlockHash: genesis, installedBy: revAddressOfPublicKey(d.deployer),
+            installDeploy: d.sig, installedAt: new Date(d.timestamp).toISOString(),
+          }, base),
+        });
+      }
+    }
+  }
+  return { tip, finalized, autopropose: status.autopropose ?? null, proposeOnDeploy: status.proposeOnDeploy ?? null,
+    genesis, installs: installs.sort((a, b) => b.block - a.block) };
+}
+
 /** Recover only the original finalized execution, with no signing key or new POST. */
 export async function resumeDecisionRegistry(receipt: InstallReceipt, onTick?: (s: string) => void,
     node = new RNode(receipt.endpoint, receipt.genesisBlockHash)): Promise<DecisionPin> {
@@ -201,9 +261,7 @@ export async function installDecisionRegistry(key: string, endpoint = PLAYGROUND
     throw new DecisionError("Cannot verify the approved Playground identity; do not install");
   const node = new RNode(endpoint, genesis);
   let receipt: InstallReceipt | undefined;
-  const v = await node.deploy(`new return in {
-${core.installChannelProgram()}
-}`, key, {
+  const v = await node.deploy(decisionInstallTerm(), key, {
     phloLimit: 1_000_000, onTick, onSubmitted: (sig, signedGenesis) => {
       if (signedGenesis !== genesis) throw new DecisionError("Install signer changed genesis");
       receipt = parseInstallReceipt({
