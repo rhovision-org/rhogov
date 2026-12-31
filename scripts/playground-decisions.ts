@@ -17,7 +17,7 @@ import { createHash } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { resolve, sep } from "node:path";
 import {
-  PLAYGROUND, assertDecisionIdentity, checkDecisionPin, installDecisionRegistry, resumeDecisionRegistry, parseDecisionPin, decisionId,
+  PLAYGROUND, assertDecisionIdentity, assertFreshDecisionAdmission, checkDecisionPin, installDecisionRegistry, resumeDecisionRegistry, parseDecisionPin, decisionId,
   publishDecision, readDecision, type DecisionPin,
 } from "../src/chain/decisions";
 import { generateKey, isValidKey, revAddressOf } from "../src/chain/keys";
@@ -55,13 +55,16 @@ async function check(): Promise<number> {
   return r.ok ? 0 : r.reason === "reset" || r.reason === "no-contract" ? 2 : 1;
 }
 
-async function fund(key: string) {
+async function fund(key: string, approvedGenesis?: string) {
   // Settlement checks compare against the chain's genesis, so the node must know it.
   const genesis = (await new RNode(endpoint).genesis())?.toLowerCase() ?? undefined;
+  if (approvedGenesis && genesis !== approvedGenesis) throw new Error("Cannot verify the approved Playground identity; do not fund");
   const node = new RNode(endpoint, genesis);
   const addr = revAddressOf(key);
   const have = await node.balance(addr).catch(() => null);
   if (have && have > 0) { log(`${addr} already holds ${have} dust`); return; }
+  if (approvedGenesis && await assertFreshDecisionAdmission(endpoint) !== approvedGenesis)
+    throw new Error("Cannot verify the approved Playground identity; do not fund");
   const reply = await node.faucet(addr);
   log(`faucet → ${addr}: ${reply}`);
   let drip = "";
@@ -83,7 +86,7 @@ async function fund(key: string) {
 }
 
 const ensureIO = {
-  check, fund, install: installDecisionRegistry, resume: resumeDecisionRegistry,
+  check, fund, admitFresh: assertFreshDecisionAdmission, install: installDecisionRegistry, resume: resumeDecisionRegistry,
   identity: assertDecisionIdentity, publish: publishDecision, read: readDecision,
   newKey: () => process.env.RHOGOV_KEY && isValidKey(process.env.RHOGOV_KEY) ? process.env.RHOGOV_KEY : generateKey(),
   outcome: (endpoint: string, genesis: string, sig: string) => new RNode(endpoint, genesis).outcome(sig),
@@ -101,14 +104,17 @@ export async function ensure(journal: DecisionJournal, endpoint: string, pinPath
       }
     };
     if (!pending) {
+      const approvedGenesis = await io.admitFresh(endpoint);
       const state = await io.check();
       if (state !== 2) return state;
       key = freshKey();
-      await io.fund(key);
+      await io.fund(key, approvedGenesis);
+      if (await io.admitFresh(endpoint) !== approvedGenesis)
+        throw new Error("Cannot verify the approved Playground identity; do not install");
       const pin = await io.install(key, endpoint, (s) => tick("install", s), (receipt) => {
         pending = { stage: "install", receipt, admission: "unknown" };
         journal.write(pending); // before POST, not after observing acceptance
-      });
+      }, approvedGenesis);
       pending = { stage: "installed", pin };
       journal.write(pending);
     }

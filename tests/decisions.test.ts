@@ -111,11 +111,12 @@ test("journal survives interruption and recovery without duplicate signed writes
     const path = join(dir,"pending.json");
     const journal = new DecisionJournal(path, PLAYGROUND);
     const { channels: _channels, ...receipt } = pin;
-    let installPosts = 0, smokePosts = 0, resumed = 0, checked = 0, funded = 0;
+    let installPosts = 0, smokePosts = 0, resumed = 0, checked = 0, funded = 0, admissionChecks = 0;
     let smokeId = "", smokeText = "", publisher = "";
     let settle = false, readBack = false;
     const signature = "3044".padEnd(140,"b");
     const io: Parameters<typeof ensure>[3] = {
+      admitFresh: async () => { admissionChecks++; return G; },
       check: async () => { checked++; return 2; },
       fund: async () => { funded++; },
       newKey: () => KEY,
@@ -153,7 +154,7 @@ test("journal survives interruption and recovery without duplicate signed writes
     assert.equal(await ensure(journal, PLAYGROUND, pinPath,io),0);
     assert.deepEqual(JSON.parse(readFileSync(pinPath,"utf8")),pin);
     assert.equal(journal.read(),null);
-    assert.deepEqual([installPosts,smokePosts,resumed,checked,funded],[1,1,2,1,2]);
+    assert.deepEqual([installPosts,smokePosts,resumed,checked,funded,admissionChecks],[1,1,2,1,2,2]);
     await journal.locked(async () => { await assert.rejects(journal.locked(async () => {}), /EEXIST/); });
   } finally { rmSync(dir,{recursive:true,force:true}); }
 });
@@ -166,6 +167,7 @@ test("signed-before-send ambiguity and malformed journal both fail closed", asyn
     const { channels: _channels, ...receipt } = pin;
     let calls = 0;
     const io: Parameters<typeof ensure>[3] = {
+      admitFresh: async () => G,
       check: async () => 2, fund: async () => {}, newKey: () => KEY,
       install: async (_key, _url, _tick, capture) => {
         calls++; capture!(receipt); throw new Error("interrupted before admission known");
@@ -192,6 +194,7 @@ test("journal write failure stops before signed install POST", async () => {
     const { channels: _channels, ...receipt } = pin;
     let posts = 0;
     const io: Parameters<typeof ensure>[3] = {
+      admitFresh: async () => G,
       check: async () => 2, fund: async () => {}, newKey: () => KEY,
       install: async (_key, _url, _tick, capture) => { capture!(receipt); posts++; return pin; },
       resume: async () => { throw new Error("not expected"); },
@@ -203,4 +206,82 @@ test("journal write failure stops before signed install POST", async () => {
     assert.equal(posts,0);
     assert.equal(journal.read(),null);
   } finally { rmSync(dir,{recursive:true,force:true}); }
+});
+
+// Public operator admission runs before funding or a new signed install. All
+// routes are intercepted: a failed baseline must not send a real POST.
+test("fresh public operator refuses wrong chain, missing genesis or contradictory topology before any POST", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "decision-admission-"));
+  const realFetch = globalThis.fetch;
+  try {
+    const legacy = "edd277849ea96848f983d854fa8eb92d942fda2e6b9d4937d4827da423a9f8d9";
+    const goodStatus = { networkId: "playground", shardId: "/playground", version: {node: "rholo node 0.1.0 (c3e15ee8785fcab69e6ff3b84043e1ad5c3d54e1)"} };
+    const goodTopology = { primaryShard: "/playground", shards: [{shardId: "/playground", genesisHash: G}] };
+    const goodZero = [{blockNumber: 0, blockHash: G}];
+    for (const [name,status,topology,zero] of [
+      ["wrong network", {...goodStatus,networkId:"testnet"},goodTopology,goodZero],
+      ["wrong shard", {...goodStatus,shardId:"/testnet"},goodTopology,goodZero],
+      ["legacy", {...goodStatus,version:{node:"rholo node 0.1.0 (a5259969a7c5673ccdfc5dad97981d0a3607fcf0)"}},goodTopology,goodZero],
+      ["wrong topology",goodStatus,{...goodTopology,shards:[{shardId:"/playground",genesisHash:legacy}]},goodZero],
+      ["missing topology",goodStatus,{primaryShard:"/playground",shards:[]},goodZero],
+      ["wrong block zero",goodStatus,goodTopology,[{blockNumber:0,blockHash:legacy}]],
+      ["missing block zero",goodStatus,goodTopology,[]],
+    ] as const) {
+      const posts:string[] = [];
+      globalThis.fetch = (async (input, init) => {
+        const url = new URL(String(input));
+        assert.equal(url.origin,PLAYGROUND);
+        if (init?.method === "POST") { posts.push(url.pathname); throw new Error("mock POST blocked"); }
+        const value = url.pathname === "/api/status" ? status : url.pathname === "/api/v1/shards" ? topology
+          : url.pathname === "/api/blocks/0/0" ? zero : null;
+        return new Response(JSON.stringify(value),{status:value === null ? 404 : 200});
+      }) as typeof fetch;
+      const journal = new DecisionJournal(join(dir,"pending.json"),PLAYGROUND);
+      await assert.rejects(ensure(journal,PLAYGROUND,join(dir,"pin.json")),/approved Playground identity/,name);
+      assert.deepEqual(posts,[],name);
+      assert.equal(journal.read(),null,name);
+    }
+  } finally { globalThis.fetch=realFetch; rmSync(dir,{recursive:true,force:true}); }
+});
+
+test("current Playground profile admits the explicit D1 signature; loopback keeps dynamic identity", async () => {
+  const { assertFreshDecisionAdmission } = await import("../src/chain/decisions");
+  const { RNode: RuntimeNode } = await import("../src/chain/node");
+  const { signDeployData, signLegacyDeployData } = await import("../src/chain/keys");
+  const realFetch = globalThis.fetch;
+  const events:string[]=[];
+  try {
+    globalThis.fetch = (async (input,init) => {
+      const url = new URL(String(input));
+      assert.equal(url.origin,PLAYGROUND);
+      events.push(url.pathname);
+      if (url.pathname === "/api/deploy") {
+        assert.ok(events.includes("receipt"),"receipt must precede POST");
+        const {data,deployer,signature} = JSON.parse(String(init?.body));
+        assert.equal(data.shardId,"/playground");
+        assert.deepEqual({deployer,signature},signDeployData(data,KEY,G));
+        assert.notEqual(signature,signLegacyDeployData(data,KEY).signature);
+        return new Response(JSON.stringify("Success!"));
+      }
+      const result = url.pathname === "/api/status" ? {networkId:"playground",shardId:"/playground",latestBlockNumber:700,minPhloPrice:1,version:{node:"rholo node 0.1.0 (c3e15ee8785fcab69e6ff3b84043e1ad5c3d54e1)"}}
+       : url.pathname === "/api/v1/shards" ? {primaryShard:"/playground",shards:[{shardId:"/playground",genesisHash:G}]}
+       : url.pathname === "/api/blocks/0/0" ? [{blockNumber:0,blockHash:G}]
+       : url.pathname === "/api/blocks/1" ? [{blockNumber:700,blockHash:"aa".repeat(32)}]
+       : url.pathname === "/api/explore-deploy-by-block-hash" ? {expr:[{ExprInt:{data:2_000_000}}]}
+       : null;
+      assert.ok(result,"unexpected mock route: "+url.pathname);
+      return new Response(JSON.stringify(result));
+    }) as typeof fetch;
+    assert.equal(await assertFreshDecisionAdmission("http://127.0.0.1:40403"),undefined);
+    assert.equal(events.length,0);
+    await assert.rejects(assertFreshDecisionAdmission("https://different.invalid"),/approved Playground identity/);
+    assert.equal(events.length,0);
+    const admitted = await assertFreshDecisionAdmission(PLAYGROUND);
+    assert.equal(admitted,G);
+    assert.deepEqual([...events],["/api/status","/api/v1/shards","/api/blocks/0/0"]);
+    await new RuntimeNode(PLAYGROUND,admitted).submit("Nil",KEY,1_000_000,(_sig,genesis)=>{
+      assert.equal(genesis,G); events.push("receipt");
+    });
+    assert.equal(events.filter(x=>x==="/api/deploy").length,1);
+  } finally {globalThis.fetch=realFetch;}
 });

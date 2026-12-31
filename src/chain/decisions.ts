@@ -18,6 +18,43 @@ import { RNode, NodeError, type RhoValue } from "./node";
 import { revAddressOf } from "./keys";
 
 export const PLAYGROUND = "https://playground.rhobot.net";
+// Operator admission, not a replacement for the contract pin or a receipt's
+// original genesis. Reviewed Playground identity (block zero + shard topology),
+// corroborated by BYOID's signing profile on 2026-12-31.
+const PLAYGROUND_PROFILE = Object.freeze({
+  networkId: "playground", shardId: "/playground",
+  genesis: "04627886594c5fd5a213ef7d0caa6ec85801b32ef24b7be2e9162080d6c82cbe",
+});
+const RETIRED_PLAYGROUND_BUILD = "rholo node 0.1.0 (a5259969a7c5673ccdfc5dad97981d0a3607fcf0)";
+/** Fresh public operator writes need the reviewed identity, not first-seen trust.
+ * Loopback fixtures retain their dynamic genesis. Never use this to reinterpret
+ * a retained receipt: recovery checks the receipt's own genesis instead.
+ */
+export async function assertFreshDecisionAdmission(endpoint: string): Promise<string | undefined> {
+  const base = endpoint.replace(/\/+$/, "");
+  if (/^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(base)) return undefined;
+  const fail = () => new DecisionError("Cannot verify the approved Playground identity; do not fund or install");
+  if (base !== PLAYGROUND) throw fail();
+  const get = async (path: string) => {
+    const response = await fetch(base + path, {cache: "no-store", redirect: "error", credentials: "omit", signal: AbortSignal.timeout(10_000)});
+    if (!response.ok) throw fail();
+    return response.json();
+  };
+  try {
+    const status = await get("/api/status");
+    const topology = await get("/api/v1/shards");
+    const zero = await get("/api/blocks/0/0");
+    const rows = Array.isArray(topology?.shards)
+      ? topology.shards.filter((r: { shardId?: string } | null) => r?.shardId === PLAYGROUND_PROFILE.shardId) : [];
+    if (status?.networkId !== PLAYGROUND_PROFILE.networkId || status?.shardId !== PLAYGROUND_PROFILE.shardId ||
+        status?.version?.node === RETIRED_PLAYGROUND_BUILD ||
+        topology?.primaryShard !== PLAYGROUND_PROFILE.shardId ||
+        rows.length !== 1 || rows[0]?.genesisHash !== PLAYGROUND_PROFILE.genesis ||
+        !Array.isArray(zero) || zero.length !== 1 || zero[0]?.blockNumber !== 0 ||
+        zero[0]?.blockHash !== PLAYGROUND_PROFILE.genesis) throw fail();
+    return PLAYGROUND_PROFILE.genesis;
+  } catch { throw fail(); }
+}
 export const DECISION_PIN_SCHEMA = "rhogov.decision-registry/v1";
 /** Served by RhoGov's GitHub Pages deploy from `public/playground-decisions.json`. */
 export const DECISION_PIN_URL = "https://rhovision-org.github.io/rhogov/playground-decisions.json";
@@ -153,11 +190,15 @@ export async function resumeDecisionRegistry(receipt: InstallReceipt, onTick?: (
 }
 
 export async function installDecisionRegistry(key: string, endpoint = PLAYGROUND,
-    onTick?: (s: string) => void, onSubmitted?: (receipt: InstallReceipt) => void): Promise<DecisionPin> {
+    onTick?: (s: string) => void, onSubmitted?: (receipt: InstallReceipt) => void,
+    approvedGenesis?: string): Promise<DecisionPin> {
   const probe = new RNode(endpoint);
   const status = await probe.status();
   const genesis = (await probe.genesis())?.toLowerCase();
   if (!genesis || !HEX64.test(genesis)) throw new DecisionError("The node did not report its genesis");
+  if (approvedGenesis && (genesis !== approvedGenesis || status.networkId !== PLAYGROUND_PROFILE.networkId ||
+      status.shardId !== PLAYGROUND_PROFILE.shardId))
+    throw new DecisionError("Cannot verify the approved Playground identity; do not install");
   const node = new RNode(endpoint, genesis);
   let receipt: InstallReceipt | undefined;
   const v = await node.deploy(`new return in {
