@@ -5,6 +5,9 @@
 //   npx tsx scripts/playground-decisions.ts publish <64-hex key> <file>     (key: RHOGOV_KEY)
 //   npx tsx scripts/playground-decisions.ts read    <rev address>/qos-decision-<64 hex>
 //
+//   npx tsx scripts/playground-decisions.ts survey  [--from <block>]
+//   npx tsx scripts/playground-decisions.ts adopt   <install signature> [--pin public/playground-decisions.json]
+//
 // check   Read-only. Exit 0 when the pin names a live contract on the live genesis,
 //         2 when the Playground was reset or the contract is missing, 1 when the node
 //         is unreachable or serves another network.
@@ -12,13 +15,19 @@
 //         stale/missing pin, fund a throwaway key, install Channel/2 and verify a smoke.
 //         Never retry an uncertain signed install/smoke with a new signature.
 //         Live repair requires explicit --receipt outside the published artifact.
+//         A node that makes blocks only when a deploy arrives never finalizes its newest
+//         one, so while a write waits for finality this sends a few empty `Nil` deploys.
+// survey  Read-only. Whether the node keeps making blocks, how far finality lags, and every
+//         Channel/2 install already on the chain made by this exact program.
+// adopt   Sends nothing to the node. Pins a finalized install `survey` found, after
+//         checking that its contract answers.
 import { readFileSync, existsSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { resolve, sep } from "node:path";
 import {
   PLAYGROUND, assertDecisionIdentity, assertFreshDecisionAdmission, checkDecisionPin, installDecisionRegistry, resumeDecisionRegistry, parseDecisionPin, decisionId,
-  publishDecision, readDecision, type DecisionPin,
+  publishDecision, readDecision, surveyDecisionChain, type DecisionPin,
 } from "../src/chain/decisions";
 import { generateKey, isValidKey, revAddressOf } from "../src/chain/keys";
 import { RNode } from "../src/chain/node";
@@ -33,6 +42,7 @@ const pinPath = flag("--pin", "public/playground-decisions.json");
 // --node points at a disposable localnet in CI; the published pin is always the Playground's.
 const endpoint = flag("--node", PLAYGROUND).replace(/\/+$/, "");
 const receiptPath = flag("--receipt", "");
+const from = Number(flag("--from", "1"));
 const journal = new DecisionJournal(receiptPath || pinPath + ".pending.json", endpoint);
 const [cmd, ...rest] = args;
 const log = (...m: unknown[]) => console.error(...m);
@@ -85,19 +95,53 @@ async function fund(key: string, approvedGenesis?: string) {
   throw new Error("faucet funds did not arrive within 10 minutes");
 }
 
+/**
+ * Follow a write's progress and, while it sits included but not final, send an empty deploy
+ * every `everyMs` (at most `max`) so the node makes the later blocks finality needs.
+ */
+export function finalityNudger(send: () => Promise<void>, { everyMs = 20_000, max = 12, now = Date.now } = {}) {
+  let last = 0, sent = 0, busy = false;
+  return (state: string) => {
+    if (state !== "finalizing") return;
+    last ||= now(); // give the node one interval to finalize on its own
+    if (busy || sent >= max || now() - last < everyMs) return;
+    last = now(); sent++; busy = true;
+    send().then(() => log(`finality: sent empty deploy ${sent} of at most ${max}`),
+      (e) => log(`finality: empty deploy failed: ${(e as Error).message}`)).finally(() => { busy = false; });
+  };
+}
+
+async function sendNil(endpoint: string, genesis: string, key: string): Promise<void> {
+  await new RNode(endpoint, genesis).submit("Nil", key, 10_000);
+}
+
 const ensureIO = {
+  nudge: sendNil,
   check, fund, admitFresh: assertFreshDecisionAdmission, install: installDecisionRegistry, resume: resumeDecisionRegistry,
   identity: assertDecisionIdentity, publish: publishDecision, read: readDecision,
   newKey: () => process.env.RHOGOV_KEY && isValidKey(process.env.RHOGOV_KEY) ? process.env.RHOGOV_KEY : generateKey(),
-  outcome: (endpoint: string, genesis: string, sig: string) => new RNode(endpoint, genesis).outcome(sig),
+  outcome: (endpoint: string, genesis: string, sig: string, onTick?: (s: string) => void) => new RNode(endpoint, genesis).outcome(sig, { onTick }),
 };
 export async function ensure(journal: DecisionJournal, endpoint: string, pinPath: string, io = ensureIO): Promise<number> {
   return journal.locked(async () => {
     let pending = journal.read();
     let key: string | undefined;
     const freshKey = io.newKey;
+    // One funded throwaway key for whatever a resumed receipt still has to send.
+    let funding: Promise<string> | undefined;
+    const fundedKey = () => key ? Promise.resolve(key) : funding ??= (async () => {
+      const k = freshKey();
+      try { await io.fund(k); } catch (e) { funding = undefined; throw e; }
+      return key = k;
+    })();
+    const nudge = finalityNudger(async () => {
+      if (!pending) return;
+      const genesis = pending.stage === "install" ? pending.receipt.genesisBlockHash : pending.pin.genesisBlockHash;
+      await io.nudge(endpoint, genesis, await fundedKey());
+    });
     const tick = (prefix: string, state: string) => {
       log(`${prefix}: ${state}`);
+      nudge(state);
       if (state === "submitted" && pending && pending.stage !== "installed") {
         pending = { ...pending, admission: "acknowledged" };
         journal.write(pending);
@@ -120,7 +164,7 @@ export async function ensure(journal: DecisionJournal, endpoint: string, pinPath
     }
     if (pending.stage === "install") {
       log(`resuming existing install ${pending.receipt.installDeploy}; no new install POST`);
-      const pin = await io.resume(pending.receipt, (s) => log(`install: ${s}`));
+      const pin = await io.resume(pending.receipt, (s) => tick("install", s));
       pending = { stage: "installed", pin };
       journal.write(pending);
     }
@@ -129,9 +173,9 @@ export async function ensure(journal: DecisionJournal, endpoint: string, pinPath
     const smokeKey = createHash("sha256").update(`rhogov-decision-smoke/${pin.genesisBlockHash}`).digest("hex");
     const text = JSON.stringify({ schema: "rhogov.decision-smoke/v1", genesis: pin.genesisBlockHash, at: pin.installedAt });
     if (pending.stage === "installed") {
-      if (!key) { key = freshKey(); await io.fund(key); }
-      const publisher = revAddressOf(key);
-      await io.publish(pin, key, smokeKey, text, {
+      const publishKey = await fundedKey();
+      const publisher = revAddressOf(publishKey);
+      await io.publish(pin, publishKey, smokeKey, text, {
         onTick: (s) => tick("smoke", s),
         onSubmitted: (signature) => {
           pending = { stage: "smoke", pin, signature, publisher, admission: "unknown" };
@@ -143,7 +187,7 @@ export async function ensure(journal: DecisionJournal, endpoint: string, pinPath
     const smoke = journal.read();
     if (!smoke || smoke.stage !== "smoke") throw new Error("No signed smoke receipt was made");
     const id = decisionId(smoke.publisher, smokeKey);
-    const result = await io.outcome(endpoint, pin.genesisBlockHash, smoke.signature);
+    const result = await io.outcome(endpoint, pin.genesisBlockHash, smoke.signature, (s) => tick("smoke", s));
     if (!result.some((x) => Array.isArray(x) && x[0] === "decision-recorded" && x[1] === id && x[2] === 1))
       throw new Error("Smoke receipt did not record the expected decision");
     await io.identity(pin);
@@ -161,6 +205,30 @@ export async function ensure(journal: DecisionJournal, endpoint: string, pinPath
 async function main(): Promise<number> {
   switch (cmd) {
     case "check": return check();
+    case "survey": {
+      const s = await surveyDecisionChain(endpoint, from);
+      const usable = s.installs.find((i) => i.stage === "finalizedSuccess");
+      const newest = usable ? await resumeDecisionRegistry(usable.receipt) : null;
+      console.log(JSON.stringify({ ...s, newest, answers: newest && (await checkDecisionPin(newest)).ok, installs: s.installs.map(({ receipt, ...i }) =>
+        ({ ...i, installedBy: receipt.installedBy, installedAt: receipt.installedAt, signature: receipt.installDeploy })) }, null, 2));
+      if (s.autopropose === false) log("autopropose is off: the newest write cannot finalize until another deploy arrives");
+      return 0;
+    }
+    case "adopt": {
+      if (!rest[0]) { log("usage: adopt <install signature> [--pin <file>]"); return 1; }
+      const approved = await assertFreshDecisionAdmission(endpoint);
+      const s = await surveyDecisionChain(endpoint, from);
+      if (approved && s.genesis !== approved) throw new Error("That install is on another chain");
+      const found = s.installs.find((i) => i.receipt.installDeploy === rest[0]);
+      if (!found) throw new Error("No install by this exact program has that signature");
+      if (found.stage !== "finalizedSuccess") throw new Error(`That install is ${found.stage}, not final; choose another`);
+      const pin = await resumeDecisionRegistry(found.receipt);
+      const live = await checkDecisionPin(pin);
+      if (!live.ok) throw new Error(`The contract does not answer (${live.reason}): ${live.detail}`);
+      durableJson(pinPath, pin);
+      console.log(JSON.stringify(pin, null, 2));
+      return 0;
+    }
     case "ensure": {
       if (!receiptPath && !/^(http:\/\/(127\.0\.0\.1|localhost)(:\d+)?|https:\/\/(127\.0\.0\.1|localhost)(:\d+)?)$/.test(endpoint))
         throw new Error("Live repair requires an explicit durable --receipt outside public/dist");
@@ -186,7 +254,7 @@ async function main(): Promise<number> {
       return r ? 0 : 2;
     }
     default:
-      log("usage: check | ensure | publish <key> <file> | read <id>");
+      log("usage: check | survey | adopt <signature> | ensure | publish <key> <file> | read <id>");
       return 1;
   }
 }

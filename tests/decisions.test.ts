@@ -81,9 +81,9 @@ import { mkdtempSync, readFileSync, existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DecisionJournal } from "../scripts/decision-receipt";
-import { ensure } from "../scripts/playground-decisions";
-import { resumeDecisionRegistry } from "../src/chain/decisions";
-import { revAddressOf } from "../src/chain/keys";
+import { ensure, finalityNudger } from "../scripts/playground-decisions";
+import { decisionInstallTerm, resumeDecisionRegistry, surveyDecisionChain } from "../src/chain/decisions";
+import { publicKeyOf, revAddressOf } from "../src/chain/keys";
 
 test("missing genesis and transient read failure are not evidence of reset or absent contract", async () => {
   const unavailable = fakeNode([], undefined, "");
@@ -116,6 +116,7 @@ test("journal survives interruption and recovery without duplicate signed writes
     let settle = false, readBack = false;
     const signature = "3044".padEnd(140,"b");
     const io: Parameters<typeof ensure>[3] = {
+      nudge: async () => { throw new Error("not expected"); },
       admitFresh: async () => { admissionChecks++; return G; },
       check: async () => { checked++; return 2; },
       fund: async () => { funded++; },
@@ -167,6 +168,7 @@ test("signed-before-send ambiguity and malformed journal both fail closed", asyn
     const { channels: _channels, ...receipt } = pin;
     let calls = 0;
     const io: Parameters<typeof ensure>[3] = {
+      nudge: async () => { throw new Error("not expected"); },
       admitFresh: async () => G,
       check: async () => 2, fund: async () => {}, newKey: () => KEY,
       install: async (_key, _url, _tick, capture) => {
@@ -194,6 +196,7 @@ test("journal write failure stops before signed install POST", async () => {
     const { channels: _channels, ...receipt } = pin;
     let posts = 0;
     const io: Parameters<typeof ensure>[3] = {
+      nudge: async () => { throw new Error("not expected"); },
       admitFresh: async () => G,
       check: async () => 2, fund: async () => {}, newKey: () => KEY,
       install: async (_key, _url, _tick, capture) => { capture!(receipt); posts++; return pin; },
@@ -284,4 +287,72 @@ test("current Playground profile admits the explicit D1 signature; loopback keep
     });
     assert.equal(events.filter(x=>x==="/api/deploy").length,1);
   } finally {globalThis.fetch=realFetch;}
+});
+
+test("nudger waits one interval, only acts on an included-but-unfinal write, and stops at its limit", async () => {
+  let t = 1_000, sent = 0;
+  const nudge = finalityNudger(async () => { sent++; }, { everyMs: 10, max: 2, now: () => t });
+  const settle = () => new Promise((r) => setImmediate(r));
+  nudge("waiting"); t += 50; nudge("waiting"); await settle(); assert.equal(sent, 0);
+  nudge("finalizing"); await settle(); assert.equal(sent, 0);
+  for (let i = 0; i < 5; i++) { t += 10; nudge("finalizing"); await settle(); }
+  assert.equal(sent, 2);
+});
+
+test("a quiet chain finalizes an interrupted install after nudges, from one funded key and no new install", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "decision-nudge-"));
+  const realNow = Date.now;
+  try {
+    const pinPath = join(dir, "pin.json"), journal = new DecisionJournal(join(dir, "pending.json"), PLAYGROUND);
+    const { channels: _channels, ...receipt } = pin;
+    journal.write({ stage: "install", receipt, admission: "acknowledged" });
+    let funded = 0, nudges = 0, smoke = { id: "", text: "" }, skew = 0;
+    Date.now = () => realNow() + skew;
+    const publisher = revAddressOf(KEY), signature = "3044".padEnd(140, "c");
+    assert.equal(await ensure(journal, PLAYGROUND, pinPath, {
+      nudge: async (_url, genesis, key) => { assert.equal(genesis, G); assert.equal(key, KEY); nudges++; },
+      admitFresh: async () => { throw new Error("not expected"); }, check: async () => { throw new Error("not expected"); },
+      install: async () => { throw new Error("must not install again"); },
+      fund: async () => { funded++; }, newKey: () => KEY, identity: async () => {},
+      resume: async (_saved, tick) => {
+        while (nudges < 2) { tick!("finalizing"); skew += 30_000; await new Promise((r) => setImmediate(r)); }
+        return pin;
+      },
+      publish: async (_pin, key, smokeKey, text, opts) => {
+        smoke = { id: decisionId(revAddressOf(key), smokeKey), text };
+        opts!.onSubmitted!(signature); return { id: smoke.id, deploy: signature };
+      },
+      outcome: async () => [["decision-recorded", smoke.id, 1]],
+      read: async () => ({ id: smoke.id, owner: publisher, by: publisher, text: smoke.text, closed: true }),
+    }), 0);
+    assert.deepEqual([funded, nudges], [1, 2]);
+    assert.deepEqual(JSON.parse(readFileSync(pinPath, "utf8")), pin);
+  } finally { Date.now = realNow; rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("survey is read-only, reports lagging finality, and finds only installs of the exact program", async () => {
+  const realFetch = globalThis.fetch;
+  try {
+    const sig = "3045".padEnd(140, "d"), at = Date.parse("2026-12-31T07:00:00.000Z");
+    const deploy = (term: string, s: string) => ({ term, sig: s, deployer: publicKeyOf(KEY), timestamp: at, errored: false });
+    globalThis.fetch = (async (input, init) => {
+      assert.equal(init?.method ?? "GET", "GET");
+      const path = new URL(String(input)).pathname;
+      const row = path === "/api/status" ? { networkId: "playground", shardId: "/playground", latestBlockNumber: 45, autopropose: false, proposeOnDeploy: true }
+        : path === "/api/blocks/0/0" ? [{ blockNumber: 0, blockHash: G }]
+        : path === "/api/last-finalized-block" ? { blockInfo: { blockNumber: 44 } }
+        : path === "/api/blocks/1/40" ? [{ blockHash: "a1", blockNumber: 7, deployCount: 0 }]
+        : path === "/api/blocks/41/45" ? [{ blockHash: "b2", blockNumber: 45, deployCount: 2 }]
+        : path === "/api/block/b2" ? { deploys: [deploy(decisionInstallTerm() + " ", "ff"), deploy(decisionInstallTerm(), sig)] }
+        : path === `/api/v1/deploy-settlement/${sig}` ? { stage: "includedUnfinalized" } : null;
+      assert.ok(row, "unexpected route " + path);
+      return new Response(JSON.stringify(row));
+    }) as typeof fetch;
+    const s = await surveyDecisionChain(PLAYGROUND);
+    assert.deepEqual([s.tip, s.finalized, s.autopropose, s.proposeOnDeploy], [45, 44, false, true]);
+    assert.equal(s.installs.length, 1);
+    assert.deepEqual(s.installs[0], { block: 45, errored: false, stage: "includedUnfinalized", receipt: {
+      schema: DECISION_PIN_SCHEMA, network: "playground", endpoint: PLAYGROUND, networkId: "playground", shardId: "/playground",
+      genesisBlockHash: G, installedBy: revAddressOf(KEY), installDeploy: sig, installedAt: "2026-12-31T07:00:00.000Z" } });
+  } finally { globalThis.fetch = realFetch; }
 });

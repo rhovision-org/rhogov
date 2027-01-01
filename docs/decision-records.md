@@ -38,6 +38,24 @@ durable, exclusive checkout with a verified network identity and authorization t
 ```sh
 npx tsx scripts/playground-decisions.ts ensure --receipt scratch/decision.pending.json
 ```
+Look first, because an earlier install may already be there:
+```sh
+npx tsx scripts/playground-decisions.ts survey
+npx tsx scripts/playground-decisions.ts adopt <signature>
+```
+`survey` is read-only. It lists every install on the chain made by this exact program, and
+says whether the node keeps making blocks. `adopt` sends nothing to the node: it checks that
+a finalized install's contract answers and writes the pin for it, so no new install is
+needed. Adopt only an install made by one of our own runs, because its installer keeps the contract's
+admin facet; the `installedBy` address says who that was.
+
+**A quiet Playground does not finalize.** A block becomes final only once later blocks
+build on it, so on a node that proposes only when a deploy arrives (`autopropose: false`),
+the newest write waits for the next one. While `ensure` waits on a write that is in a block
+but not final, it sends up to 12 empty `Nil` deploys per run, 20 seconds apart, from its
+throwaway key. Running the node with `--autopropose` removes the need for this, and fixes
+the same wait for everyone else who writes to a quiet Playground.
+
 Create the receipt's parent directory first. Keep this file between runs; retain
 exclusive responsibility for that chain. The receipt records the signed install
 before its POST and the signed smoke before its POST; neither contains a private
