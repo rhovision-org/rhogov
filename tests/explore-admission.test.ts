@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { chainFailure, exploreAdmissionRefusal } from "../src/chain/errors";
+import { Gov } from "../src/chain/gov";
 import { NodeError, RNode } from "../src/chain/node";
 
 const reply = (data: unknown, status = 200) => new Response(JSON.stringify(data), {
@@ -109,4 +110,39 @@ test("classification distinguishes busy refusal from arbitrary errors and data",
   assert.equal(exploreAdmissionRefusal("not found", 404), false);
   assert.equal(exploreAdmissionRefusal("contract says throttled"), false);
   assert.equal(exploreAdmissionRefusal(budget, 400), false);
+});
+
+test("after one busy refusal, reads go to that node one at a time", async t => {
+  let active = 0, peak = 0, refused = false;
+  t.mock.method(globalThis, "fetch", async (input: string) => {
+    if (new URL(input).pathname === "/api/blocks/1") return reply([{ blockHash: tip }]);
+    peak = Math.max(peak, ++active);
+    await new Promise(r => setTimeout(r, 5));
+    active--;
+    if (!refused) { refused = true; return reply(budget, 429); }
+    return reply(result);
+  });
+  const burst = () => Promise.all(Array.from({ length: 6 }, () => new RNode("https://paced.test").explore(term)));
+  await burst();
+  assert.equal(peak, 6, "a node that refuses nothing is not slowed down");
+  peak = 0;
+  assert.deepEqual(await burst(), Array(6).fill([42]));
+  assert.equal(peak, 1);
+});
+
+test("a group the node was too busy to read is an error, not a missing group", async t => {
+  const groups = { expr: [{ ExprList: { data: [{ ExprString: { data: "council" } }, { ExprString: { data: "council.users" } }] } }] };
+  let busy = true;
+  t.mock.method(globalThis, "fetch", async (input: string, init?: RequestInit) => {
+    if (new URL(input).pathname === "/api/blocks/1") return reply([{ blockHash: tip }]);
+    const asked = JSON.parse(String(init?.body)).term as string;
+    if (asked.includes('"groups"')) return reply(groups);
+    if (busy) return reply(budget, 429);
+    return reply({ expr: [{ ExprTuple: { data: [{ ExprString: { data: "gov-error" } }, { ExprString: { data: "no such group" } }] } }] });
+  });
+  const gov = new Gov({ name: "C", node: "https://partial.test", group: "rho:id:g", issue: "rho:id:i", inbox: "rho:id:x" } as never, () => null);
+  await assert.rejects(gov.groupsRead(), (e: unknown) => chainFailure((e as Error).message) === "busy");
+  await assert.rejects(gov.names(), (e: unknown) => chainFailure((e as Error).message) === "busy");
+  busy = false; // the contract itself can't give it: reported by name, and the rest still loads
+  assert.deepEqual((await gov.groupsRead()).unreadable, ["council", "council.users"]);
 });

@@ -20,6 +20,7 @@ import { proposalId as charterProposalId, readCharterIssue, type CharterStatus }
 import { readConsentPolicy, readCombinedConsentPolicy, type CouncilConsent, type ConsentResponseKind, type ConsentEntry, type ConsentPolicy, type ConsentAdmission, type CombinedConsentPolicy, type ArgumentsSnapshot } from "./council-consent";
 import { readSealedEstimate, sealedPayload, type SealedRound } from "./sealed-council";
 import { revAddressOf } from "./keys";
+import { chainFailure } from "./errors";
 import { looksLike, nameError } from "./people";
 import { RNode, type RhoValue, type Tick } from "./node";
 
@@ -625,6 +626,17 @@ export class Gov {
 
   async groupIds(): Promise<string[]> { return asList(await this.read(this.c.group, "groups")).map(String); }
 
+  /**
+   * A group, or null when the contract can't give it. A node that is busy or out
+   * of reach says nothing about the group, so that is an error, not "no group":
+   * a council read without one of its groups shows the wrong voting power.
+   */
+  private async groupIfAny(gid: string): Promise<Group | null> {
+    return this.rawGroup(gid).catch((e) => {
+      if (chainFailure((e as Error).message) !== "contracts") throw e;
+      return null;
+    });
+  }
   private async rawGroup(gid: string): Promise<Group | null> { return toGroup(gid, await this.read(this.c.group, "groupOf", [q(gid)])); }
 
   /** A group, with its request list attached. */
@@ -641,7 +653,7 @@ export class Gov {
   async groupsRead(): Promise<GroupsRead> {
     const ids = await this.groupIds();
     const visible = ids.filter((id) => !id.startsWith("~"));
-    const load = (xs: string[]) => Promise.all(xs.map(async (id) => ({ id, g: await this.rawGroup(id).catch(() => null) })));
+    const load = (xs: string[]) => Promise.all(xs.map(async (id) => ({ id, g: await this.groupIfAny(id) })));
     const [all, asks] = await Promise.all([load(visible), load(ids.filter((id) => id.startsWith(ASKS_PREFIX)))]);
     const asked = new Map(asks.filter((x): x is { id: string; g: Group } => !!x.g).map(({ id, g }) => [id.slice(ASKS_PREFIX.length), g.members.map((m) => m.addr)]));
     return {
@@ -677,7 +689,7 @@ export class Gov {
 
   /** address → name, from the community's name list. */
   async names(): Promise<Record<string, string>> {
-    const g = await this.rawGroup(NAMES_GID).catch(() => null);
+    const g = await this.groupIfAny(NAMES_GID);
     return Object.fromEntries((g?.members ?? []).filter((m) => m.label && m.label !== NAMES_GID).map((m) => [m.addr, m.label]));
   }
 

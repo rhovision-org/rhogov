@@ -31,7 +31,9 @@ export async function syncMyName(force = false) {
   running = true;
   try {
     const node = new RNode(c.node, c.chain);
-    learnListed(await G.names().catch(() => ({})));
+    const onList = await G.names().catch(() => null);
+    if (!onList) return; // couldn't read the list: that's not "my name is missing", so don't write; the next refresh tries again
+    learnListed(onList);
     const have = await resolveNames(node, [me]).catch(() => null);
     // A key that already has a name keeps it: signing in with an existing key
     // brings its name back (here, or on another device), whatever was typed.

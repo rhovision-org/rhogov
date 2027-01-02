@@ -1,9 +1,20 @@
 // Multi-stakeholder governance end to end, three people in three browsers:
 // council → stakeholder groups → voting-power estimates (median) →
 // deliberation (pros/cons) → stakeholder-weighted vote → decision of record.
-import { expect } from "@playwright/test";
+import { type Page, expect } from "@playwright/test";
 import { test } from "./fixtures";
-import { onboard, open, person, settle, startCommunity } from "./helpers";
+import { onboard, open as openPage, person, settle, startCommunity } from "./helpers";
+
+/** One person acts at a time. Blank the others' pages, as a hidden tab stops polling too:
+ * four visible pages re-reading every 15 seconds keep a slow node's one read slot busy. */
+async function actAlone(page: Page) {
+  const others = page.context().browser()!.contexts().flatMap((c) => c.pages()).filter((p) => p !== page);
+  await Promise.all(others.map((p) => p.goto("about:blank")));
+}
+async function open(page: Page, hash: string) {
+  await actAlone(page);
+  await openPage(page, hash);
+}
 
 test("a council reaches a decision of record across stakeholder groups", async ({ browser }) => {
   const alice = await person(browser, "Alice");
@@ -31,6 +42,7 @@ test("a council reaches a decision of record across stakeholder groups", async (
 
   const bob = await person(browser, "Bob"), carol = await person(browser, "Carol");
   for (const [p, name, groups] of [[bob, "Bob", ["Developers"]], [carol, "Carol", ["Users", "Token holders"]]] as const) {
+    await actAlone(p);
     await onboard(p, name, invite);
     await settle(p);
     await open(p, council + "/stakeholders");
@@ -76,6 +88,7 @@ test("a council reaches a decision of record across stakeholder groups", async (
   // A latecomer (#83): Dave joins a stakeholder group after the decision opened. He's
   // told why he can't take part yet, and shows on the facilitator's waiting list.
   const dave = await person(browser, "Dave");
+  await actAlone(dave);
   await onboard(dave, "Dave", invite);
   await settle(dave);
   await open(dave, council + "/stakeholders");
@@ -151,7 +164,8 @@ test("a council reaches a decision of record across stakeholder groups", async (
   await open(carol, decision);
   const record = carol.locator(".card", { hasText: "Decision of record" });
   await expect(record.getByText("5 seconds")).toBeVisible();
-  await expect(record.getByText("Bob: benchmark 3s")).toBeVisible();
+  // The record's own list: the "Action" menu below it loads later with the same words.
+  await expect(record.getByRole("listitem").getByText("Bob: benchmark 3s")).toBeVisible();
   await expect(record.getByText("Small validators fall behind")).toHaveCount(0); // dissent is about the winner only
   // Names come from the chain's name directory; without one (the playground) the
   // facilitator shows as her short address.

@@ -41,11 +41,13 @@ jobs:
         id: rnode-cache
         with:
           path: ~/.cache/quantum-os/rhogov-rnode
-          key: rhogov-rnode-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('quantum-os/scripts/localnet/build-rhogov-node.sh') }}
+          key: rhogov-rnode-opt1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('quantum-os/scripts/localnet/build-rhogov-node.sh') }}
       - name: Install Rholo build dependencies
         if: steps.rnode-cache.outputs.cache-hit != 'true'
         run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends protobuf-compiler libprotobuf-dev
       - name: Build or verify pinned Rholo
+        # The script makes an unoptimized build, too slow for several browsers on a slow runner.
+        env: { CARGO_PROFILE_DEV_OPT_LEVEL: 1 }
         run: bash quantum-os/scripts/localnet/build-rhogov-node.sh
       - name: Start a local node
         env: { QOS_RNODE_DATA: "${{ runner.temp }}/rhogov-localnet" }
@@ -63,6 +65,9 @@ jobs:
           cat rnode.log; exit 1
       - run: npm run build
       - run: node --import tsx tests/council-sealed-chain.ts
+      # The same check the playground job starts with, on a node known to finish writes.
+      - run: npx tsx tests/finality-check.ts http://127.0.0.1:40403
+        if: inputs.target != 'localnet-release'
       - run: npm run test:chain -- --node http://127.0.0.1:40403
         if: inputs.target != 'localnet-release'
       # Diagnose one transient failure without passing a flaky release gate.
@@ -116,7 +121,7 @@ jobs:
             ${{ runner.temp }}/release-http.log
           if-no-files-found: error
           retention-days: 14
-      - if: failure()
+      - if: failure() || cancelled() # a job that runs out of time counts as cancelled
         uses: actions/upload-artifact@v4
         with: { name: e2e-localnet, path: "test-results\nrnode.log", retention-days: 14 }
 
@@ -131,14 +136,17 @@ jobs:
       - run: npm ci
       - run: npx playwright install --with-deps chromium
       - run: npm run build
+      - name: Check that the node finishes a write
+        run: npx tsx tests/finality-check.ts https://playground.rhobot.net
       # One run a night keeps the newcomer test inside the faucet's rate limit.
-      - run: npm run test:e2e
+      # A failed write waits 3 minutes, so stop after 10 rather than run out of time with no report.
+      - run: npm run test:e2e -- --max-failures=10
         if: inputs.target != 'playground-admission'
         env: { RHOGOV_NODE: "https://playground.rhobot.net" }
       - name: Explore admission browser regression (no retries)
         if: inputs.target == 'playground-admission'
         run: npm run test:e2e -- --retries=0 --fail-on-flaky-tests tests/e2e/explore-admission.spec.ts
         env: { RHOGOV_NODE: "https://playground.rhobot.net" }
-      - if: failure()
+      - if: failure() || cancelled()
         uses: actions/upload-artifact@v4
         with: { name: e2e-playground, path: test-results, retention-days: 14 }

@@ -3,12 +3,18 @@
 import { expect } from "@playwright/test";
 import { test } from "./fixtures";
 import { revAddressOf } from "../../src/chain/keys";
+import { Gov } from "../../src/chain/gov";
+import { parseInvite } from "../../src/state";
 import { APP, KEYS, NODE, onboard, open, person, settle, startCommunity } from "./helpers";
 
 test("a write still unknown is remembered across a reload, not repeated, and checked from Account", async ({ browser }) => {
   const alice = await person(browser, "Alice");
   await onboard(alice, "Alice");
-  await startCommunity(alice, `Pending ${Date.now()}`);
+  const invite = await startCommunity(alice, `Pending ${Date.now()}`);
+  // Alice's name goes on the new community's list by itself, in its own deploy.
+  // Let it land first, so that leaving the group is the only write left unknown.
+  const names = new Gov(parseInvite(invite)!, () => null);
+  await expect.poll(async () => (await names.names().catch(() => ({} as Record<string, string>)))[revAddressOf(KEYS.Alice)], { timeout: 180_000 }).toBeTruthy();
   await settle(alice);
 
   await open(alice, "#/groups");
@@ -87,7 +93,7 @@ test("when the browser can't keep a note of the signature, nothing is sent", asy
   // Count only this write: with a name directory, putting Alice's name on the new
   // community's list is a separate background deploy that can land meanwhile.
   let deploys = 0;
-  await alice.route("**/api/deploy", async (route) => { if (route.request().postData()?.includes("Refused club")) deploys++; await route.continue(); });
+  await alice.route("**/api/deploy", async (route) => { if (route.request().postData()?.includes("refused-club")) deploys++; await route.continue(); });
   await alice.getByRole("button", { name: "Leave group" }).click();
   await expect(alice.getByText(/couldn't keep a note of the signature, so nothing was sent/)).toBeVisible();
   expect(deploys, "nothing sent").toBe(0);
