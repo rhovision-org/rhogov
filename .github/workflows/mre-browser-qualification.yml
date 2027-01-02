@@ -26,7 +26,6 @@ jobs:
       RHOGOV_CANDIDATE: ${{ github.event.pull_request.head.sha }}
       RHOGOV_BASE: ${{ github.event.pull_request.base.sha }}
       QOS_SOURCE: 7dc78f0d569fd67fa92785871f2d44285080f043
-      MRE_WASM_SHA256: c8167b9ff8bd3c40130757df375c4fe199ccc444b44208820769163275b15b55
       MRE_VECTOR_SHA256: 99b85c395e792eed8b30708d493c03f87d778965634b6db449a04d77759d832f
     steps:
       - uses: actions/checkout@v4
@@ -52,13 +51,11 @@ jobs:
           targets: wasm32-unknown-unknown
       - name: Install pinned wasm-pack
         run: cargo install wasm-pack --version 0.15.1 --locked
-      - name: Build exact Profile A web module and verify expected digest
+      - name: Build Profile A web module from the pinned source
         run: |
           set -euo pipefail
           cd quantum-os-source
           wasm-pack build crates/mre-core --target web --out-dir "$GITHUB_WORKSPACE/tools/mre-preview/generated" -- --features wasm --locked
-          cd ..
-          echo "$MRE_WASM_SHA256  tools/mre-preview/generated/mre_core_bg.wasm" | sha256sum -c -
       - uses: actions/setup-node@v4
         with:
           node-version: '22'

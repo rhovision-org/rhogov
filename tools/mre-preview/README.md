@@ -37,7 +37,8 @@ The receipt applies to that candidate, not this additional packaging proposal.
 
 With the exact generated QOS browser binding above in `tools/mre-preview/generated/`,
 run `npm run mre:preview:build`. This command requires the qualified vector
-and WASM digests and produces only `tools/mre-preview/dist/`. Serve that directory
+digest, prints the WASM digest (which varies with the Rust release and cargo home
+path, so it is recorded rather than required) and produces only `tools/mre-preview/dist/`. Serve that directory
 on localhost (for example, `python3 -m http.server 4178 --bind 127.0.0.1 --directory tools/mre-preview/dist`) for manual preview; do not copy it
 into the default app or publish it. It does not require a wallet, user data,
 or network node. The ordinary RhoGov build and Pages workflow stay unchanged. The separate,
