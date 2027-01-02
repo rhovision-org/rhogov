@@ -46,6 +46,12 @@ collective is what forms between members who stay themselves. **Trust is built, 
 | [rhovision-org.github.io](https://github.com/rhovision-org/rhovision-org.github.io) | [rhovision-org.github.io](https://rhovision-org.github.io/) | **Rholang documentation**, the language the collective's contracts are written in |
 | [jimscarver.github.io](https://github.com/jimscarver/jimscarver.github.io) | [jimscarver.com](https://jimscarver.com/) | **Jim's site.** Talk to Jimbot, the first bot, at [jimscarver.com/talk](https://jimscarver.com/talk/) |
 
+## Optional arithmetic preview
+
+The [standalone MrE Profile A preview](tools/mre-preview/README.md) is an optional
+local calculator for synthetic probabilities. It builds separately from the main
+app and does not read or modify any governance record.
+
 ## Serverless
 
 The build is **one self-contained `index.html`** (~230 KB, ~73 KB gzipped). It needs no web
