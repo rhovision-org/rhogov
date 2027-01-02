@@ -269,7 +269,9 @@ intercepting proxy, set `RHOGOV_PROXY=1` for the browser tests and
 GitHub Actions runs the browser tests every night (`.github/workflows/e2e.yml`), once
 against the pinned Quantum OS fixture above and once against the Playground. A failure
 on the Playground with the local run green means the playground
-changed, not rhogov. **Run workflow** on the e2e workflow starts it by hand.
+changed, not rhogov. The Playground run first sends one empty deploy
+(`tests/finality-check.ts`) and stops there, with the reason, if the node doesn't
+finalize it in three minutes. **Run workflow** on the e2e workflow starts it by hand.
 
 ## Layout
 

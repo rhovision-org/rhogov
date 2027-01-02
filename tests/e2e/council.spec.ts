@@ -6,6 +6,8 @@ import { test } from "./fixtures";
 import { onboard, open, person, settle, startCommunity } from "./helpers";
 
 test("a council reaches a decision of record across stakeholder groups", async ({ browser }) => {
+  // 27 writes by four people: 7–12 minutes on most GitHub runners, just over 15 on a slow one.
+  test.setTimeout(30 * 60_000);
   const alice = await person(browser, "Alice");
   await onboard(alice, "Alice");
   const invite = await startCommunity(alice, "Protocol Co-op");
