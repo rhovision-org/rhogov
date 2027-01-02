@@ -148,6 +148,13 @@ interface ExecutedDeploy {
 /** The newest block per node URL, shared by every RNode so one writer's block is every reader's. */
 const tips = new Map<string, { hash: string; at: number }>();
 
+/**
+ * Nodes that refused a read for being busy: from then on this page sends them
+ * one read at a time. A screen asks for a dozen things at once, and a node with
+ * two read slots (the Playground) refuses most of a burst, retries included.
+ */
+const paced = new Map<string, Promise<unknown>>();
+
 // This exact playground release predates D-1. Retire this compatibility entry when it rolls forward.
 const LEGACY_PLAYGROUND = {
   endpoint: "https://playground.rhobot.net",
@@ -162,7 +169,18 @@ export class RNode {
 
   private get base() { return this.url.replace(/\/+$/, ""); }
 
-  private async request(path: string, init?: RequestInit): Promise<unknown> {
+  private request(path: string, init?: RequestInit): Promise<unknown> {
+    if (!path.startsWith("/api/explore-deploy")) return this.send(path, init);
+    const last = paced.get(this.base);
+    const mine = (last ? last.then(() => this.send(path, init)) : this.send(path, init)).catch((e) => {
+      if (e instanceof NodeError && exploreAdmissionRefusal(e.message, e.httpStatus) && !paced.has(this.base)) paced.set(this.base, Promise.resolve());
+      throw e;
+    });
+    if (last) paced.set(this.base, mine.catch(() => {}));
+    return mine;
+  }
+
+  private async send(path: string, init?: RequestInit): Promise<unknown> {
     let res: Response;
     try {
       // A request that never answers would leave a screen "reading" forever; a
