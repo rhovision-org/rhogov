@@ -14,6 +14,7 @@ import { HomeScreen } from "./ui/home";
 import { InboxScreen } from "./ui/inbox";
 import { ReviewModal, Toasts, route, short } from "./ui/kit";
 import { ChainReset, Welcome } from "./ui/setup";
+import { PollScreen } from "./ui/polls";
 import { IssueScreen } from "./ui/votes";
 import { CouncilScreen, CouncilsScreen } from "./ui/council";
 
@@ -38,6 +39,7 @@ function Page() {
     case "groups": return <GroupsScreen />;
     case "g": return <GroupScreen gid={a} tab={b} />;
     case "v": return <IssueScreen gid={a} iid={b} />;
+    case "p": return <PollScreen key={a} iid={a} />;
     case "councils": return <CouncilsScreen />;
     case "c": return <CouncilScreen cid={a} tab={b} sub={parts[3]} />;
     case "inbox": return <InboxScreen />;

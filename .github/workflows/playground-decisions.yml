@@ -2,9 +2,8 @@
 #
 # The Playground is a dev chain and gets reset; a reset drops every contract. This workflow
 # reads public/playground-decisions.json, checks it against the live node (read-only), and
-# only when the genesis changed or the contract is gone does it install one fresh contract,
-# publish and read back one smoke decision, and commit the new pin. So the Playground sees
-# one install per reset and nothing otherwise.
+# diagnoses a stale/missing pin. Scheduled runs never write to the live network.
+# An operator can explicitly repair from a durable workspace with a retained receipt.
 name: playground-decisions
 on:
   schedule: [{ cron: "23 */6 * * *" }] # every 6 hours
@@ -16,6 +15,7 @@ on:
       - src/chain/keys.ts
       - src/chain/rgov-core.js
       - scripts/playground-decisions.ts
+      - scripts/decision-receipt.ts
       - public/playground-decisions.json
       - .github/workflows/playground-decisions.yml
 concurrency: { group: playground-decisions, cancel-in-progress: false }
@@ -68,37 +68,51 @@ jobs:
           ! npx tsx scripts/playground-decisions.ts read "$(jq -r .installedBy "$pin")/qos-decision-$(printf '0%.0s' {1..64})" --node http://127.0.0.1:40403 --pin "$pin"
       - name: Playground, read-only
         continue-on-error: true
-        run: npx tsx scripts/playground-decisions.ts check | tee -a "$GITHUB_STEP_SUMMARY"
+        run: |
+          npx tsx scripts/playground-decisions.ts survey | tee -a "$GITHUB_STEP_SUMMARY"
+          npx tsx scripts/playground-decisions.ts check | tee -a "$GITHUB_STEP_SUMMARY"
+      # The Playground makes a block only when a deploy arrives, so its newest block stays
+      # unfinalized. The node above proposes on a timer and hides that; this one does not.
+      - name: Install, publish, read back (quiet node, like the Playground)
+        shell: bash
+        run: |
+          set -euo pipefail
+          pkill -x rnode || true
+          for i in $(seq 1 30); do pgrep -x rnode >/dev/null || break; sleep 1; done
+          cd quantum-os/scripts/localnet
+          sed 's/--autopropose/--propose-on-deploy/' run-node.sh > run-quiet-node.sh
+          grep -q -- '--propose-on-deploy' run-quiet-node.sh
+          QOS_RNODE_DATA="$RUNNER_TEMP/decisions-quiet" bash run-quiet-node.sh --rhogov --fresh > "$GITHUB_WORKSPACE/rnode-quiet.log" 2>&1 &
+          cd "$GITHUB_WORKSPACE"
+          for i in $(seq 1 60); do
+            curl -fsS http://127.0.0.1:40403/api/blocks/0/0 | jq -e 'any(.[]; .blockNumber == 0 and (.blockHash | length) == 64)' && break
+            sleep 2
+          done
+          curl -fsS http://127.0.0.1:40403/api/status | jq -e '.autopropose == false and .proposeOnDeploy == true'
+          pin="$RUNNER_TEMP/quiet-pin.json"
+          RHOGOV_KEY="$(grep '^deployer=' quantum-os/scripts/localnet/pk.txt | cut -d= -f2)" npx tsx tests/qualification/prime-quiet-node.ts
+          npx tsx scripts/playground-decisions.ts ensure --node http://127.0.0.1:40403 --pin "$pin"
+          npx tsx scripts/playground-decisions.ts survey --node http://127.0.0.1:40403 > survey.json
+          jq -e '.answers and (.installs | length == 1)' survey.json
+          npx tsx scripts/playground-decisions.ts adopt "$(jq -r '.installs[0].signature' survey.json)" --node http://127.0.0.1:40403 --pin "$RUNNER_TEMP/adopted.json"
+          diff <(jq -S 'del(.installedAt)' "$pin") <(jq -S 'del(.installedAt)' "$RUNNER_TEMP/adopted.json")
       - if: failure()
         uses: actions/upload-artifact@v4
-        with: { name: decisions-localnet, path: rnode.log, retention-days: 7 }
+        with: { name: decisions-localnet, path: "rnode*.log", retention-days: 7 }
 
-  # Schedule / manual run on main: repair the Playground pin if, and only if, it went stale.
+  # Scheduled/manual runs on main are diagnostics only. A hosted runner cannot
+  # safely recover a possibly submitted install across interruption.
   playground:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 40
-    permissions: { contents: write, actions: write }
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm }
       - run: npm ci
-      - name: Check, and install once if the Playground was reset
-        shell: bash # -eo pipefail, so a failed ensure is not hidden by tee
-        run: npx tsx scripts/playground-decisions.ts ensure | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Commit the new pin and redeploy Pages
-        env: { GH_TOKEN: "${{ github.token }}" }
+      - name: Check the live pin without writing
+        shell: bash
         run: |
-          set -euo pipefail
-          test -f public/playground-decisions.json || { echo "no pin written"; exit 1; }
-          if git diff --quiet -- public/playground-decisions.json && git ls-files --error-unmatch public/playground-decisions.json >/dev/null 2>&1; then
-            echo "pin unchanged"; exit 0
-          fi
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add public/playground-decisions.json
-          git commit -m "chore: Playground decision pin for genesis $(jq -r .genesisBlockHash public/playground-decisions.json | cut -c1-12)"
-          git push origin HEAD:main
-          # Pushes made with GITHUB_TOKEN do not start other workflows; dispatch is allowed.
-          gh workflow run pages.yml --ref main
+          npx tsx scripts/playground-decisions.ts survey | tee -a "$GITHUB_STEP_SUMMARY" || true
+          npx tsx scripts/playground-decisions.ts check | tee -a "$GITHUB_STEP_SUMMARY"

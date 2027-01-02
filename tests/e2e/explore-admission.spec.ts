@@ -5,6 +5,7 @@ import { generateKey } from "../../src/chain/keys";
 import { RNode } from "../../src/chain/node";
 import { readProgram } from "../../src/chain/rgov-core.js";
 import { parseInvite } from "../../src/state";
+import { closeTestContext, closeTestContexts } from "./explore-lifecycle";
 import { APP, NODE, onboard, person, startCommunity } from "./helpers";
 import { seed } from "./helpers-audit";
 
@@ -20,7 +21,7 @@ test("temporary Explore pressure recovers; persistent pressure keeps the communi
     expect(genesis).toMatch(/^[a-f0-9]{64}$/i);
     const c = { ...parsed!, chain: genesis! };
     // Prevent the installer from continuing to poll while the read-only probes run.
-    await installer.context().close();
+    await closeTestContext(installer.context());
     contexts.pop();
 
     const target = readProgram(c.group, "groups");
@@ -68,7 +69,7 @@ test("temporary Explore pressure recovers; persistent pressure keeps the communi
     expect(transient.attempts[1].body).toEqual(transient.attempts[0].body);
     expect(transient.attempts[1].at - transient.attempts[0].at).toBeGreaterThanOrEqual(950);
     expect(transient.writes()).toBe(0);
-    await transient.page.context().close();
+    await closeTestContext(transient.page.context());
     contexts.pop();
 
     const persistent = await reader(browser, "persistent");
@@ -104,6 +105,6 @@ test("temporary Explore pressure recovers; persistent pressure keeps the communi
     console.log("Explore admission browser evidence:", JSON.stringify(evidence));
     await testInfo.attach("explore-admission-evidence", { body: JSON.stringify(evidence, null, 2), contentType: "application/json" });
   } finally {
-    for (const ctx of contexts.reverse()) await ctx.close();
+    await closeTestContexts(contexts.reverse());
   }
 });

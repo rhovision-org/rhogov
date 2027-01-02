@@ -32,9 +32,42 @@ published in a pin file:
 **Check before use.** The Playground is a dev chain and gets reset. A reset changes its
 genesis and drops the contract. A client must compare `genesisBlockHash` with the live node's
 genesis (the primary shard row of `/api/v1/shards`, or block 0) and refuse to write when they
-differ. The `playground-decisions` workflow checks every 6 hours; after a reset it installs
-one new contract, publishes and reads back one smoke record, and commits a new pin. To repair
-it sooner, run the workflow by hand (Actions → playground-decisions → Run workflow).
+differ. The `playground-decisions` workflow checks every 6 hours and reports a missing or
+stale pin; manual dispatch also checks only. Repair is an explicit operator task in a
+durable, exclusive checkout with a verified network identity and authorization to write:
+```sh
+npx tsx scripts/playground-decisions.ts ensure --receipt scratch/decision.pending.json
+```
+Look first, because an earlier install may already be there:
+```sh
+npx tsx scripts/playground-decisions.ts survey
+npx tsx scripts/playground-decisions.ts adopt <signature>
+```
+`survey` is read-only. It lists every install on the chain made by this exact program, and
+says whether the node keeps making blocks. `adopt` sends nothing to the node: it checks that
+a finalized install's contract answers and writes the pin for it, so no new install is
+needed. Adopt only an install made by one of our own runs, because its installer keeps the contract's
+admin facet; the `installedBy` address says who that was.
+
+**A quiet Playground does not finalize.** A block becomes final only once later blocks
+build on it, so on a node that proposes only when a deploy arrives (`autopropose: false`),
+the newest write waits for the next one. While `ensure` waits on a write that is in a block
+but not final, it sends up to 12 empty `Nil` deploys per run, 20 seconds apart, from its
+throwaway key. Running the node with `--autopropose` removes the need for this, and fixes
+the same wait for everyone else who writes to a quiet Playground.
+
+Create the receipt's parent directory first. Keep this file between runs; retain
+exclusive responsibility for that chain. The receipt records the signed install
+before its POST and the signed smoke before its POST; neither contains a private
+key. Acknowledgment is distinct from finalized success. On interruption, use the
+same receipt and command; recovery polls the original signature and refuses a
+different genesis, rather than submitting another install. A terminal failure
+or signed-but-unconfirmed receipt requires investigation; do not automatically
+delete it. If the process was killed, only remove a leftover `.lock` after verifying
+no process is using the journal. Never copy a receipt into Pages or commit it.
+Only review/publish the new pin after successful smoke read-back. Before any new
+repair, reconcile prior outstanding install signatures (including those from old
+workflows); a missing receipt is not proof no install was submitted.
 
 ## Writing a record
 

@@ -210,14 +210,24 @@ The ways people can vote:
 
 ![Opening a vote](images/new-vote.png)
 
-Everyone who was a member when the vote opened can vote. People who join the
-group later are added too, as long as nobody has voted yet: the next time the
-person who opened the vote looks at it, rhogov adds them (only the opener can
-change who may vote, so it happens on their visit). Once voting has begun, the
-opener adds newcomers with **Add N new members to the vote**, because changing
-who may vote mid-vote is shown to everyone on the vote's page. Help reminds the
-opener when people are waiting. You can change your vote any time until voting
-closes. Anyone can **suggest another option** while
+**Who can vote.** By default a vote is open to **everyone in the group**:
+everyone who was a member when it opened, and anyone who joins while it's open,
+with nothing for the opener to do. Someone who leaves the group keeps their vote
+if they were a member when it opened. The vote's contract takes a ballot from
+any key; the node counts only the group's: its members now, plus the list saved
+when the vote opened. That filter runs in the same on-chain query as the count,
+so anyone gets the same result. The one case it misses is someone who joined
+after the vote opened, voted, then left before it closed: their ballot stops
+counting. Closing the vote saves the list of everyone whose ballot counted, so
+people joining or leaving afterwards can't change a closed result.
+
+The opener can choose **Only today's members** instead: a fixed list. People who
+join later are added if nobody has voted yet, the next time the opener looks at
+the vote. Once voting has begun, the opener adds them with **Add N new members
+to the vote**, which is shown to everyone on the vote's page. Help reminds the
+opener when people are waiting. Communities started before votes open to
+everyone existed always use a fixed list. You can change your vote any time
+until voting closes. Anyone can **suggest another option** while
 it's open.
 
 The chain lets anyone open a vote under a group's name. If whoever opened a vote
@@ -244,6 +254,21 @@ not evidence of tampering.
 people it's open to yet. The person who opened it sees an **Add N new members to
 the vote** button. Who a vote is open to can be changed while it's open; ballots
 already cast are not re-weighed.
+
+### Community polls
+
+To ask the whole community something, press **New poll** under **Community polls**
+on Home. Anyone with a key can vote, without joining a group, and can change their
+vote until whoever opened the poll closes it. Like anything written to the chain,
+voting costs a small fee.
+
+Each key has one vote. Trust and delegation don't count here, since both belong to
+a group. Someone with several keys can vote several times, so read a poll as a
+show of opinion: its result isn't a decision. For a decision, open a vote in a
+group.
+
+Polls need a community started with a rhogov that has them. In an older community
+the section doesn't appear.
 
 ## 5. Delegating your vote
 
@@ -760,11 +785,12 @@ chose; there's no rhogov server, database or account.
 | **"The node hasn't confirmed finality for this deploy yet"** | Keep the saved action. Account lists it under **Waiting to hear about** after reload. Use **Check it** to follow the same signature. For a community install, **Look for “name”** resumes the original install. |
 | **"The node didn't confirm it…"** | A dropped or ambiguous reply leaves the result unknown. The app checks for the original deploy for two minutes and keeps its receipt if finality is still unknown. |
 | **"The deploy finalized with an error"** | The inclusion block finalized and the action failed. A failed deploy still costs its fee. |
+| **"The network kept a conflicting action…"** | On a network with several validators, two actions made at the same moment can conflict, and only one is kept. Yours was the one dropped, so it was not recorded. Check what changed, then try again if you still want it. |
 | **"Couldn't finish: …"** | The card stays until you close it, and says what went wrong and what to do. You can drag either card out of the way; double-click puts it back in the middle. |
 | **A balance of 0**, **Start community** greyed out, or "Not enough REV" | On the playground or testnet, press **Get test REV** on Account (on the testnet, [r-wallet](https://rhowallet.org)'s faucet works too). Elsewhere, ask someone to send you REV. |
 | **"This group is invite-only…"** | Ask one of its admins to invite you, by your name or your address from Account. |
 | **"No one in your communities is called …"** | Check the spelling (capitals count), or ask for their REV address and paste that instead. People are found by name across all the communities you've joined on that network, once they have a name. |
-| **"This vote isn't open to you"** | You joined after the vote opened. Ask whoever opened it to add you. |
+| **"This vote isn't open to you"** | The vote is open to the group's members only, or to a fixed list. Join the group; if the vote has a fixed list, ask whoever opened it to add you. |
 | **"No name yet"** | That person hasn't set a name, or hasn't had the REV for the one small deploy it takes; their name appears once they do. Every person's address is one click away with the ⧉ copy button beside their name. |
 | **"Jim (unclaimed)"** or **"Jim (2)"** | Someone else claimed that name in this community. *(unclaimed)* marks a name only typed when joining a group; *(2)* marks a second claim made at the same moment. |
 | **"“Name” is taken"** | Someone else in this community already uses that name. Choose another on **Account**. |

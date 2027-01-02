@@ -49,8 +49,12 @@ export function publicKeyOf(secretHex: string): string {
  * address = base58(payload ++ first 4 bytes of blake2b256(payload))
  */
 export function revAddressOf(secretHex: string): string {
-  const pub = secp256k1.getPublicKey(unhex(secretHex), false);
-  const eth = hex(keccak_256(pub.slice(1))).slice(-40);
+  return revAddressOfPublicKey(publicKeyOf(secretHex));
+}
+
+/** The same address from the uncompressed public key a block reports as a deploy's `deployer`. */
+export function revAddressOfPublicKey(publicHex: string): string {
+  const eth = hex(keccak_256(unhex(publicHex).slice(1))).slice(-40);
   const payload = new Uint8Array([0, 0, 0, 0, ...keccak_256(unhex(eth))]);
   const checksum = blake2b(payload, { dkLen: 32 }).slice(0, 4);
   return base58(new Uint8Array([...payload, ...checksum]));

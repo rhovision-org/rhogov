@@ -1,0 +1,12 @@
+{
+  "schema": "rhogov.decision-registry/v1",
+  "network": "playground",
+  "endpoint": "https://playground.rhobot.net",
+  "networkId": "playground",
+  "shardId": "/playground",
+  "genesisBlockHash": "04627886594c5fd5a213ef7d0caa6ec85801b32ef24b7be2e9162080d6c82cbe",
+  "installedBy": "1111dDCcmjpFok4euGtcvSmjCKfrik9nZd9FGSez3ZxCD9emaCpJV",
+  "installDeploy": "304402203934f34daa378d4e2d82df602744fe216315b0d72078421199e78a793f36a63c02205bbd777a45da34baa4a4471768889e521e8219f7ac481deab5c9b4a7e81aaea5",
+  "installedAt": "2026-12-31T06:51:22.943Z",
+  "channels": "rho:id:1udo6tk7if6e6943n4i8au9tkho984sh89oc5fxsjzaqogkpo9no"
+}

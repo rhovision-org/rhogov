@@ -4,7 +4,7 @@ import type { ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { filterPeople, resolvePerson, suggestNames } from "../chain/people";
 import { Gov, GovError, ReviewDeclined, type Community } from "../chain/gov";
-import { NodeError, RNode, StillUnknown, type Tick } from "../chain/node";
+import { DEPLOY_REJECTED, NodeError, RNode, StillUnknown, type Tick } from "../chain/node";
 import { chainFailure } from "../chain/errors";
 import { REFUSED, ReceiptRefused, forgetPending, keepPending, pendingFor, pendingWrites, writeId, type PendingWrite } from "./pending-writes";
 export { forgetPending, pendingWrites, type PendingWrite } from "./pending-writes";
@@ -204,6 +204,7 @@ export async function checkPending(p: PendingWrite): Promise<string> {
   forgetPending(p);
   refresh(true);
   if (st === "landed") notify(`It landed: ${p.title}`, "It was recorded on chain.", "info");
+  else if (st === "rejected") notify(`It was not recorded: ${p.title}`, DEPLOY_REJECTED, "info");
   else notify(`It failed: ${p.title}`, "The deploy finalized with an error and its fee was charged.", "info");
   return "";
 }

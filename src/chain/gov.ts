@@ -130,6 +130,22 @@ export function membershipStatus(g: Group, addr: string | null): MembershipStatu
   return "none";
 }
 
+/**
+ * Whether `me` can cast a ballot that counts: on the vote's list (or a guest), or,
+ * on a group's vote open to everyone (Issue/6), a member of its group, since the
+ * group counts its members' ballots (standingProgram).
+ */
+export const canVoteOn = (i: Issue, g: Group | null | undefined, me: string | null) =>
+  !!me && (i.voters.includes(me) || i.guests.includes(me) || (i.anyone && !!g && isMemberOf(g, me)));
+/** Who can cast a ballot that counts, for "N of M voted": the vote's list, plus the group's members on a vote open to everyone. */
+export const eligibleOf = (i: Issue, g: Group | null | undefined): string[] =>
+  i.anyone && g ? [...new Set([...i.voters, ...g.members.map((m) => m.addr)])] : i.voters;
+/** Ballots from people who count (explains the on-chain filter in standingProgram; it does not replace it). */
+export const countedVoters = (i: Issue, g: Group | null | undefined): string[] => {
+  const ok = new Set([...eligibleOf(i, g), ...i.guests]);
+  return Object.keys(i.ballots).filter((k) => !i.anyone || ok.has(k));
+};
+
 export const isMemberOf = (g: Group, addr: string | null) => {
   const s = membershipStatus(g, addr);
   return s === "admin" || s === "member";
@@ -155,6 +171,8 @@ export interface Issue {
   publicOptions?: string[];
   voters: string[];
   guests: string[];
+  /** Issue/6 "openToAll": the contract takes a ballot from any key. */
+  anyone: boolean;
   ballots: Record<string, string[]>;
   results: Record<string, RhoValue>;
   sealed?: SealedRound;
@@ -343,6 +361,7 @@ export function toIssue(id: string, raw: RhoValue): Issue | null {
     options, publicOptions,
     voters: keys(i.voters),
     guests: keys(i.guests),
+    anyone: i.anyone === true,
     ballots,
     results: asMap(i.results),
     ...(sealed ? { sealed } : {}),
@@ -383,7 +402,7 @@ export function standingProgram(groupUri: string, gid: string, issueUri?: string
   return `new return, lookup(\`rho:registry:lookup\`),
     trustLevels(\`rho:gov:trustLevels\`), censure(\`rho:gov:censure\`),
     resolveWeights(\`rho:gov:resolveWeights\`), tally(\`rho:gov:tally\`),
-    gRec, gCaps, iRec, iCaps, r1, r2, r3, r4, r5, r6, lv, cs, trustCh, w, t${withIssue ? ", rows, roll, fromMembers" : ""} in {
+    gRec, gCaps, iRec, iCaps, r1, r2, r3, r4, r5, r6, lv, cs, trustCh, w, t${withIssue ? ", rows, roll, fromMembers, r7, r8, keep" : ""} in {
   ${withIssue ? `contract fromMembers(@from, @members, @kept, ret) = {
     match from {
       [(voter, to) ...rest] => {
@@ -393,6 +412,21 @@ export function standingProgram(groupUri: string, gid: string, issueUri?: string
         }
       }
       _ => { ret!(kept) }
+    }
+  } |
+  // A group's vote open to everyone (Issue/6) takes a ballot from any key. The group
+  // counts its own: a ballot counts if its key is a member now, or is on the vote's
+  // list (saved when it opened). Once closed, only the list counts: closing saves
+  // everyone who counted onto it (Gov.closeOpenVote), so the result can't drift.
+  contract keep(@pending, @members, @listed, @all, @acc, ret) = {
+    match pending {
+      [k ...rest] => {
+        match members.contains(k) or listed.contains(k) {
+          true  => { keep!(rest, members, listed, all, acc.set(k, all.get(k)), *ret) }
+          false => { keep!(rest, members, listed, all, acc, *ret) }
+        }
+      }
+      _ => { ret!(acc) }
     }
   } |` : ""}
   ${lookupRead(groupUri, "gCaps", "gRec")} |
@@ -405,7 +439,15 @@ export function standingProgram(groupUri: string, gid: string, issueUri?: string
         @gRead!("censuresOf", [${q(gid)}], *r3) |
         ${withIssue
           ? `@gRead!("delegationsOf", [${q(gid)}, ${q(iid!)}], *rows) | @gRead!("roll", [${q(gid)}], *roll) |
-        for (@handed <- rows; @members <- roll) { fromMembers!(handed.toList(), members, {}, *r4) } | ${ballotsLiteral ? `r5!(${ballotsLiteral}) | r6!("approval") |` : `@iRead!("ballotsOf", [${q(iid!)}], *r5) | @iRead!("modeOf", [${q(iid!)}], *r6) |`}`
+        ${ballotsLiteral ? `r7!(${ballotsLiteral}) | r6!("approval") | r8!({}) |` : `@iRead!("ballotsOf", [${q(iid!)}], *r7) | @iRead!("modeOf", [${q(iid!)}], *r6) | @iRead!("issueOf", [${q(iid!)}], *r8) |`}
+        for (@handed <- rows; @members <- roll; @raw <- r7; @issue <- r8) {
+          fromMembers!(handed.toList(), members, {}, *r4) |
+          match issue {
+            {"anyone": true, "status": "closed", "voters": listed, ..._} => { keep!(raw.keys().toList(), {}, listed, raw, {}, *r5) }
+            {"anyone": true, "voters": listed, ..._} => { keep!(raw.keys().toList(), members, listed, raw, {}, *r5) }
+            _ => { r5!(raw) }
+          }
+        } |`
           : `r4!({}) | r5!({}) | r6!("approval") |`}
         for (@ratings <- r1; @admins <- r2; @censures <- r3; @deleg <- r4; @ballots <- r5; @mode <- r6) {
           trustLevels!(ratings, admins, *lv) |
@@ -434,6 +476,37 @@ export function standingProgram(groupUri: string, gid: string, issueUri?: string
         }
       }
       _ => { return!(("gov-error", "no facet", "read", ${q(groupUri)})) }
+    }
+  }
+}`;
+}
+
+/**
+ * A community poll's count: one vote per key, by the same natives as a group's
+ * vote but with no delegations and no trust, since both belong to a group.
+ */
+export function pollProgram(issueUri: string, iid: string): string {
+  return `new return, lookup(\`rho:registry:lookup\`),
+    resolveWeights(\`rho:gov:resolveWeights\`), tally(\`rho:gov:tally\`), iRec, iCaps, b, m, w, t in {
+  ${lookupRead(issueUri, "iCaps", "iRec")} |
+  for (@ic <- iCaps) {
+    match ic {
+      {"read": iRead, ..._} => {
+        @iRead!("ballotsOf", [${q(iid)}], *b) | @iRead!("modeOf", [${q(iid)}], *m) |
+        for (@ballots <- b; @mode <- m) {
+          resolveWeights!(ballots.keys().toList(), {}, {}, *w) |
+          for (@weights <- w) {
+            match ballots.keys().toList().length() == 0 {
+              true  => { t!(Nil) }
+              false => { tally!(ballots, weights, mode, *t) }
+            } |
+            for (@winner <- t) {
+              return!({"weights": weights, "winner": winner, "ballots": ballots, "mode": mode})
+            }
+          }
+        }
+      }
+      _ => { return!(("gov-error", "no facet", "read", ${q(issueUri)})) }
     }
   }
 }`;
@@ -481,6 +554,9 @@ export const sameName = (a: string, b: string) => a.trim() === b.trim();
 export const NAMES_GID = "~names";
 
 /** A group's request list (see Gov.askToJoin). Ids starting with "~" are never shown as groups. */
+/** Community polls are listed under this id. It is not a group: a poll belongs to nobody's group. */
+export const POLLS_GID = "~polls";
+
 export const ASKS_PREFIX = "~asks:";
 export const asksId = (gid: string) => ASKS_PREFIX + gid;
 
@@ -664,6 +740,38 @@ export class Gov {
 
   // --- issues ----------------------------------------------------------------
 
+  private openToAllFeature?: Promise<boolean>;
+  /** Issue/6: a vote can be open to every key. A community installed earlier has no polls. */
+  supportsOpenToAll(): Promise<boolean> {
+    return (this.openToAllFeature ??= this.node.explore(core.readProgram(this.c.issue, "openToAllSupported"))
+      .then(v => v[0] === true).catch(e => { this.openToAllFeature = undefined; throw e; }));
+  }
+
+  // --- community polls (quantum-os#516): any key votes, one vote each, non-binding ---
+
+  openPoll(iid: string, title: string, mode: "approval" | "ranked", options: string[], t?: (s: string) => void) {
+    return this.write(this.c.issue, "openToAll", [q(iid), q(POLLS_GID), q(title), q(mode), qList(options), "{}"], t);
+  }
+  /** Anyone can open an ordinary vote under the polls' id too; only one open to everyone is a poll. */
+  async poll(iid: string): Promise<Issue | null> {
+    const i = await this.issue(iid);
+    return i && i.anyone && i.gid === POLLS_GID ? i : null;
+  }
+  /** Newest first, or null where the contract has no polls. */
+  async polls(): Promise<Issue[] | null> {
+    if (!(await this.supportsOpenToAll())) return null;
+    return (await this.issues(POLLS_GID)).filter((i) => i.anyone).reverse();
+  }
+  async pollOutcome(iid: string): Promise<Outcome> {
+    const m = asMap(check(await this.node.explore(pollProgram(this.c.issue, iid)))[0] ?? null);
+    const ballots: Record<string, string[]> = {};
+    for (const [k, b] of Object.entries(asMap(m.ballots))) ballots[k] = asList(b as RhoValue).map(String);
+    return {
+      levels: {}, discredited: [], trustActive: false, weights: asMap(m.weights),
+      winner: typeof m.winner === "string" ? m.winner : null, ballots, mode: String(m.mode ?? "approval"),
+    };
+  }
+
   private sealedFeature?: Promise<boolean>;
   supportsSealedRounds(): Promise<boolean> {
     return (this.sealedFeature ??= this.node.explore(core.readProgram(this.c.issue, "sealedSupported"))
@@ -770,8 +878,22 @@ export class Gov {
     return all.filter((i): i is Issue => !!i);
   }
 
-  openIssue(iid: string, gid: string, title: string, mode: "approval" | "ranked" | "estimate" | "args", options: string[], voters: string[], t?: (s: string) => void) {
-    return this.write(this.c.issue, "open", [q(iid), q(gid), q(title), q(mode), qList(options), qSet(voters)], t);
+  /**
+   * `toAll` opens it with Issue/6's "openToAll": any member can vote without
+   * the opener adding them. `voters` is still recorded, so whoever was a member
+   * when it opened keeps their vote if they later leave.
+   */
+  openIssue(iid: string, gid: string, title: string, mode: "approval" | "ranked" | "estimate" | "args", options: string[], voters: string[], t?: (s: string) => void, toAll = false) {
+    return this.write(this.c.issue, toAll ? "openToAll" : "open", [q(iid), q(gid), q(title), q(mode), qList(options), qSet(voters)], t);
+  }
+  /**
+   * Close a group's vote open to everyone, in one deploy: first save everyone whose
+   * ballot counts now (its list plus `counted`, from the standing query) onto its
+   * list, then close. After that only the list counts, so the result can't drift
+   * as people join or leave the group.
+   */
+  closeOpenVote(i: Issue, counted: string[], t?: (s: string) => void) {
+    return this.batch("issue", [["setRoll", [q(i.id), qSet([...new Set([...i.voters, ...counted])])]], ["close", [q(i.id)]]], t);
   }
   addOption(iid: string, opt: string, t?: (s: string) => void) { return this.write(this.c.issue, "addOption", [q(iid), q(opt)], t); }
   setRoll(iid: string, voters: string[], t?: (s: string) => void) { return this.write(this.c.issue, "setRoll", [q(iid), qSet(voters)], t); }
@@ -984,7 +1106,7 @@ export class Gov {
   static async install(nodeUrl: string, key: string, onTick?: (s: string) => void,
     opts: { resume?: string; onSubmitted?: (sig: string, genesis: string) => void; genesis?: string } = {}): Promise<{ inbox: string; group: string; issue: string }> {
     const node = new RNode(nodeUrl, opts.genesis);
-    const term = forDeploy([core.installInboxProgram(), core.installCouncilGroupProgram(), core.installCouncilIssueProgram()].join("\n|\n"));
+    const term = forDeploy([core.installInboxProgram(), core.installCouncilGroupProgram(), core.installOpenIssueProgram()].join("\n|\n"));
     onTick?.(opts.resume ? "Looking for the community you started earlier…" : "installing Inbox, Group and Issue…");
     if (!opts.resume) await gate(term, onTick);
     // Measured: each install uses ~390k phlo, so three fit in 2M with room to spare.

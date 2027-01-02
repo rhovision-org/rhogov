@@ -83,7 +83,9 @@ function mock(
     assert.equal(body.blockHash, s.blockHash);
     assert.equal(body.usePreStateHash, false);
     let which: string, output: unknown;
-    if (body.term.includes('"issueOf"')) {
+    // The standing query also reads the issue (to count only members' ballots on a
+    // vote open to everyone), so tell it apart by the natives it calls.
+    if (!body.term.includes("rho:gov:tally") && body.term.includes('"issueOf"')) {
       which = "issue";
       assert.ok(body.term.includes(s.issueUri));
       assert.ok(body.term.includes("success-charter-" + s.charterHash));
