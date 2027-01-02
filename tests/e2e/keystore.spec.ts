@@ -43,6 +43,8 @@ test("save the key as a keystore file, then bring it back from the file", async 
   await page.getByRole("button", { name: "Open keystore" }).click();
   await expect(page.getByText(`Address: ${ALICE}`)).toBeVisible();
   await page.getByRole("button", { name: "Continue" }).click();
+  // Setup opens Home by itself just after the click; leaving earlier, it would pull us back.
+  await page.waitForURL(/#\/$/);
   await page.goto(APP + "#/account");
   await expect(page.getByText(ALICE, { exact: true })).toBeVisible();
 });

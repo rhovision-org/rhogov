@@ -23,8 +23,7 @@ jobs:
   localnet:
     if: github.event_name == 'schedule' || (inputs.target != 'playground' && inputs.target != 'playground-admission')
     runs-on: ubuntu-latest
-    # On a slow runner the chain checks take 35 minutes and the browser tests an hour.
-    timeout-minutes: 150
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
@@ -42,11 +41,13 @@ jobs:
         id: rnode-cache
         with:
           path: ~/.cache/quantum-os/rhogov-rnode
-          key: rhogov-rnode-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('quantum-os/scripts/localnet/build-rhogov-node.sh') }}
+          key: rhogov-rnode-opt1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('quantum-os/scripts/localnet/build-rhogov-node.sh') }}
       - name: Install Rholo build dependencies
         if: steps.rnode-cache.outputs.cache-hit != 'true'
         run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends protobuf-compiler libprotobuf-dev
       - name: Build or verify pinned Rholo
+        # The script makes an unoptimized build, too slow for several browsers on a slow runner.
+        env: { CARGO_PROFILE_DEV_OPT_LEVEL: 1 }
         run: bash quantum-os/scripts/localnet/build-rhogov-node.sh
       - name: Start a local node
         env: { QOS_RNODE_DATA: "${{ runner.temp }}/rhogov-localnet" }
